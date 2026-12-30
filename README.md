@@ -18,10 +18,11 @@ Each person's trial entries stay on their own phone.
 
 ## 2. Set up Google Sheets and Drive
 Use the Google account that should own the data. A separate account for the business is best.
-1. Create a new, empty Google Sheet and name it, for example, `Site Expenses data`.
-2. Open **Extensions > Apps Script**. Delete what is there, paste all of `setup/Code.gs`, and save.
+1. Open script.google.com with that account and press **New project**.
+2. Delete what is there, paste all of `setup/Code.gs`, and save.
 3. Choose the function **setup** at the top and press **Run**. Google asks for permission to use your Sheets and Drive.
-   Because you wrote this script yourself, Google may show "Google hasn't verified this app": choose **Advanced**, then continue.
+   Because this is your own script, Google may show "Google hasn't verified this app": choose **Advanced**, then continue.
+   It creates a Sheet called `Site Expenses data` and a Drive folder called `Site Expenses`.
 4. Press **Deploy > New deployment**, type **Web app**. Set *Execute as* to **Me** and *Who has access* to **Anyone**. Deploy.
 5. Copy the web app link. It ends with `/exec`.
 6. **Straight away**, open the app, press **Connect Google Sheet**, paste the link, and log in with `owner` / `owner123`.

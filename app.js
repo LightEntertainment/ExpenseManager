@@ -158,7 +158,8 @@ async function sync(manual) {
   if (!F && !S && !busy) render(); else paintSync();
 }
 const syncText = () => syncing ? 'Syncing' + (waiting() ? `, ${waiting()} to send` : '') : SES?.expired ? 'Log in again to sync' : syncErr ? 'Not synced. Tap for details' : ST.ISS.length ? `${ST.ISS.length} need your answer` : !navigator.onLine ? `Offline${waiting() ? `, ${waiting()} to send` : ''}` : waiting() ? `${waiting()} to send` : ST.last ? 'Synced ' + new Date(ST.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet';
-const strip = () => h`<div class="trial row" style="align-items:center">${LIVE ? h`<button class="lk" data-a="go" data-to="sync" data-p="{}" id="synct">${syncText()}</button><button class="b sm" style="width:auto;min-height:40px" data-a="sync" id="syncb" ${syncing ? 'disabled' : ''}>Sync</button>` : h`<span>Trial. Entries stay on this phone.</span><button class="lk" data-a="go" data-to="connect" data-p="{}">Connect Google Sheet</button>`}</div>`;
+// Only shown once a Google Sheet is connected. In the trial, "Connect Google Sheet" is on the login and More screens.
+const strip = () => LIVE && h`<div class="trial row" style="align-items:center"><button class="lk" data-a="go" data-to="sync" data-p="{}" id="synct">${syncText()}</button><button class="b sm" style="width:auto;min-height:40px" data-a="sync" id="syncb" ${syncing ? 'disabled' : ''}>Sync</button></div>`;
 const paintSync = () => { if ($('#synct')) { $('#synct').textContent = syncText(); $('#syncb').disabled = syncing; } };
 
 /* ---------- data questions ---------- */
