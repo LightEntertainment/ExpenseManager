@@ -1,7 +1,7 @@
 /**
  * Site Expenses: the Google side of the app.
- * Paste this whole file into Extensions > Apps Script of a new, empty Google Sheet,
- * run "setup" once, then deploy it as a web app. README.md has every step.
+ * Paste this whole file into a new project at script.google.com, run "setup" once
+ * (it creates the Sheet and the Drive folder), then deploy it as a web app. README.md has every step.
  *
  * The app writes to this Sheet. Read, sort a copy, or print it freely, but make changes
  * in the app: edits typed into the Sheet are not sent back to the phones.
@@ -46,7 +46,8 @@ function r2(x) { return Math.round((x + Number.EPSILON) * 100) / 100; }
 
 /* ---------- run once ---------- */
 function setup() {
-  const p = PropertiesService.getScriptProperties(), ss = SpreadsheetApp.getActiveSpreadsheet();
+  const p = PropertiesService.getScriptProperties(), old = p.getProperty('sheet');
+  const ss = old ? SpreadsheetApp.openById(old) : SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create('Site Expenses data');
   p.setProperty('sheet', ss.getId());
   if (!p.getProperty('secret')) p.setProperty('secret', Utilities.getUuid() + Utilities.getUuid());
   if (!p.getProperty('rev')) p.setProperty('rev', '1');
@@ -55,6 +56,7 @@ function setup() {
   hidden(ss, '_Deleted', ['table', 'id', 'rev']); hidden(ss, '_Folders', ['key', 'drive']);
   const u = hidden(ss, '_Users', ['id', 'username', 'json']);
   if (u.getLastRow() < 2) saveUser(ss, { id: Utilities.getUuid(), username: 'owner', name: 'Owner', role: 'owner', ver: 1, must: true }, START_KEY);
+  Logger.log('Sheet: ' + ss.getUrl());
   Logger.log('Ready. Now deploy: Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.');
 }
 function tab(ss, t) {
