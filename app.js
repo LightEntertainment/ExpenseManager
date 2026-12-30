@@ -68,15 +68,40 @@ const idb = (() => {
 const space = () => LIVE ? 'g:' + SES.link + ':' + SES.me.id : 'trial';
 const blank = () => ({ D: Object.fromEntries(TABLES.map((t) => [t, []])), OUT: {}, ISS: [], since: 0, last: null });
 const use = (n) => { ST = n; D = n.D; };
+// Several tabs can be open at once. Each change is added to the newest saved copy, never written over it.
+const only1 = (name, opt, f) => { let went = false; const go = (l) => { went = true; return f(l); }; try { if (navigator.locks) return navigator.locks.request('site-expenses-' + name, opt, go).catch((e) => { if (went) throw e; return f(true); }); } catch {} return f(true); };
+let tabs = null; try { tabs = new BroadcastChannel('site-expenses'); } catch {}
+const tell = (m) => { try { tabs?.postMessage(m); } catch {} };
+function merge(base, next, cur) {
+  const newer = (k) => cur.OUT[k] && cur.OUT[k].op !== base.OUT[k]?.op; // another tab changed this entry meanwhile
+  const D2 = {}; for (const t of TABLES) {
+    const b = new Map((base.D[t] || []).map((x) => [x.id, x])), n = new Map((next.D[t] || []).map((x) => [x.id, x])), c = new Map((cur.D[t] || []).map((x) => [x.id, x]));
+    for (const [id, x] of n) if (b.get(id) !== x && (!newer(t + ':' + id) || next.OUT[t + ':' + id] !== base.OUT[t + ':' + id])) c.set(id, x);
+    for (const id of b.keys()) if (!n.has(id) && !newer(t + ':' + id)) c.delete(id);
+    D2[t] = [...c.values()];
+  }
+  const OUT = { ...cur.OUT }; for (const k in next.OUT) if (next.OUT[k] !== base.OUT[k]) OUT[k] = next.OUT[k]; for (const k in base.OUT) if (!next.OUT[k] && !newer(k)) delete OUT[k];
+  const I = new Map(cur.ISS.map((x) => [x.k, x])), had = new Set(base.ISS.map((x) => x.k)), has = new Set(next.ISS.map((x) => x.k)); for (const x of next.ISS) if (!had.has(x.k)) I.set(x.k, x); for (const k of had) if (!has.has(k)) I.delete(k);
+  return { D: D2, OUT, ISS: [...I.values()], since: next.since !== base.since ? next.since : cur.since, last: next.last !== base.last ? next.last : cur.last, v: next.v };
+}
 // Show the change at once, and take it back if the phone could not store it.
-async function commit(n) { const old = ST; use(n); try { await idb.put('kv', 'st:' + space(), n); } catch (e) { if (ST === n) use(old); throw e; } }
+let saving = 0;
+async function commit(n) {
+  const base = ST, key = 'st:' + space(); n.v = uid(); use(n); saving++;
+  try {
+    const m = await only1('store', {}, async () => { const cur = await idb.get('kv', key), x = cur && cur.v !== base.v ? merge(base, n, cur) : n; await idb.put('kv', key, x); return x; });
+    saving--; if (!saving) use(m); tell(key);
+  } catch (e) { saving--; if (ST === n) use(base); throw e; }
+}
+async function refresh() { if (!ST || saving) return; const x = await idb.get('kv', 'st:' + space()); if (!x || saving || x.v === ST.v) return; for (const t of TABLES) x.D[t] ||= []; use(x); if (!F && !S && !busy && ME) render(); else paintSync(); }
+if (tabs) tabs.onmessage = (e) => { if (e.data === 'session') location.reload(); else if (ST && ME && e.data === 'st:' + space()) refresh(); };
 const REF = { site: 'sites', material: 'materials', vendor: 'vendors', contract: 'contracts' };
 const bare = (x) => Object.fromEntries(Object.entries(x).filter(([k]) => k[0] !== '_'));
 const queue = (t, id, row) => { if (!LIVE) return ST.OUT; const k = t + ':' + id, was = ST.OUT[k]; return { ...ST.OUT, [k]: { t, id, op: uid(), base: was ? was.base : by(t, id)?._rev || 0, ...(row ? { row: bare(row) } : { del: true }) } }; };
 const Store = {
   async load() {
-    let n = await idb.get('kv', 'st:' + space());
-    if (!n && !LIVE) { n = blank(); let d = null; try { d = JSON.parse(localStorage.getItem(KEY)); } catch {} n.D = d && d.sites ? d : sample(); } // entries from the first trial version are kept
+    const key = 'st:' + space(); let n = await idb.get('kv', key);
+    if (!n && !LIVE) await only1('store', {}, async () => { n = await idb.get('kv', key); if (n) return; n = blank(); let d = null; try { d = JSON.parse(localStorage.getItem(KEY)); } catch {} n.D = d && d.sites ? d : sample(); n.v = uid(); await idb.put('kv', key, n); }); // entries from the first trial version are kept
     n ||= blank(); for (const t of TABLES) n.D[t] ||= []; use(n);
   },
   async put(t, row) { const OUT = queue(t, row.id, row); await commit({ ...ST, OUT, D: { ...D, [t]: D[t].filter((x) => x.id !== row.id).concat({ ...row, _rev: by(t, row.id)?._rev || 0 }) } }); later(); },
@@ -138,6 +163,10 @@ async function round() {
 const T_ALL = Object.fromEntries(TABLES.filter((t) => t !== 'profiles').map((t) => [t, 1]));
 const label = (t, x) => t === 'purchases' ? `Purchase: ${nm('materials', x.material)}, ${rs(amt(x))}` : t === 'payments' || t === 'funds' ? `${t === 'funds' ? 'Money received' : 'Payment'}: ${rs(x.amount)}` : x.material ? `${t === 'contracts' ? 'Contract' : 'Delivery'}: ${nm('materials', x.material)}` : t === 'site_money' ? 'Site budget: ' + nm('sites', x.id) : x.name || 'Entry';
 async function sync(manual) {
+  if (syncing || !LIVE || !SES || SES.must) return;
+  await only1('sync', { ifAvailable: true }, async (l) => { if (!l) { if (manual) toast('Already syncing in another tab'); return; } await refresh(); await syncNow(manual); });
+}
+async function syncNow(manual) {
   if (syncing || !LIVE || !SES || SES.must) return;
   if (!navigator.onLine) { syncErr = ''; paintSync(); if (manual) toast('No internet. Your entries are safe on this phone.'); return; }
   syncing = true; syncErr = ''; paintSync(); const me = SES;
@@ -435,7 +464,7 @@ const A = {
   sync: () => { sync(true); if (R.n === 'sync') render(); }, relogin: () => { R = { n: 'login' }; render(); },
   theirs: (e) => quick(() => commit({ ...ST, ISS: ST.ISS.filter((x) => x.k !== e.dataset.id) })),
   mine: (e) => quick(async () => { const x = ST.ISS.find((y) => y.k === e.dataset.id), m = x.mine, now = by(x.t, x.id), d = { ...D, [x.t]: D[x.t].filter((y) => y.id !== x.id) }; if (!m.del) d[x.t] = d[x.t].concat({ ...m.row, _rev: now?._rev || 0 }); await commit({ ...ST, D: d, ISS: ST.ISS.filter((y) => y.k !== x.k), OUT: { ...ST.OUT, [x.t + ':' + x.id]: { ...m, op: uid(), base: now?._rev || 0 } } }); later(); }),
-  disconnect: async () => { await saveSession(null); await idb.del('kv', 'link'); LINK = ''; LIVE = false; ME = null; R = { n: 'login' }; render(); },
+  disconnect: async () => { await saveSession(null); await idb.del('kv', 'link'); tell('session'); LINK = ''; LIVE = false; ME = null; R = { n: 'login' }; render(); },
   approve: (e) => quick(() => Store.put('purchases', { ...by('purchases', e.dataset.id), status: 'approved', owner_note: '' }), 'Bill approved'),
   askReturn: (e) => { S = { title: 'Send this bill back?', ask: 'What should be corrected?', ok: 'return', yes: 'Send back', id: e.dataset.id }; render(); $('#s-x').focus(); },
   return: () => { const id = S.id, note = $('#s-x').value.trim(); quick(() => Store.put('purchases', { ...by('purchases', id), status: 'returned', owner_note: note }), 'Bill sent back'); },
@@ -449,7 +478,7 @@ const A = {
   backup: () => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' })); a.href = u; a.download = 'site-expenses-backup-' + today() + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
   reload: () => boot(),
   logout: () => { if (LIVE && waiting()) { S = { title: `${waiting()} not sent yet`, text: 'Logging out removes this account from the phone. Entries that were not sent will be lost. Sync first to keep them.', ok: 'leave', yes: 'Log out and lose them', danger: true }; return render(); } A.leave(); },
-  leave: async () => { if (syncing) return toast('Wait until the sync finishes.'); clearTimeout(lt); if (LIVE) { const ids = D.files.map((x) => x.id); await idb.del('kv', 'st:' + space()); for (const k of ids) await idb.del('blobs', k); await saveSession(null); } else who.set(null); ST = null; D = {}; ME = null; R = { n: 'login' }; F = S = null; push(R, true); render(); }
+  leave: async () => { if (syncing) return toast('Wait until the sync finishes.'); clearTimeout(lt); if (LIVE) { const ids = D.files.map((x) => x.id); await idb.del('kv', 'st:' + space()); for (const k of ids) await idb.del('blobs', k); await saveSession(null); } else who.set(null); tell('session'); ST = null; D = {}; ME = null; R = { n: 'login' }; F = S = null; push(R, true); render(); }
 };
 function set(k, id) { const v = F.v; v[k] = id; S = null; F.err = '';
   if (k === 'material' && F.f === 'purchase') { const o = offers(v); v.contract = null; v.rate = ''; if (o.length) { v.src = 'contract'; if (o.length === 1) useContract(v, o[0]); } else { v.src = 'new'; } }
@@ -470,25 +499,20 @@ document.addEventListener('submit', async (ev) => { ev.preventDefault(); if (bus
   const fail = (m, keep = {}) => { busy = false; R = { ...R, err: m }; render(); for (const [q, v] of Object.entries(keep)) if ($(q)) $(q).value = v; };
   if (id === 'connect') { const l = val('#cl').trim(); if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(l) && !/^http:\/\/localhost/.test(l)) return fail('That is not a Google web app link. It starts with https://script.google.com and ends with /exec.', { '#cl': l });
     busy = true; ev.target.querySelector('.b').disabled = true; LINK = l;
-    try { const a = await (await fetch(l)).json(); if (a.app !== 'site-expenses') throw 0; await idb.put('kv', 'link', l); who.set(null); LIVE = true; busy = false; ME = null; SES = null; R = { n: 'login' }; push(R, true); render(); }
+    try { const a = await (await fetch(l)).json(); if (a.app !== 'site-expenses') throw 0; await idb.put('kv', 'link', l); who.set(null); tell('session'); LIVE = true; busy = false; ME = null; SES = null; R = { n: 'login' }; push(R, true); render(); }
     catch { LINK = ''; fail('This link did not answer. Check the internet connection, and that the web app is deployed with access set to Anyone.', { '#cl': l }); } return; }
   if (id === 'login') { const u = val('#le').trim().toLowerCase(), p = val('#lp');
-    if (!LIVE) { const t = TRIAL[u]; if (!t || t[0] !== p) return fail('Wrong username or password.', { '#le': u }); who.set(t[1]); R = { n: 'sites' }; push(R, true); return boot(); }
+    if (!LIVE) { const t = TRIAL[u]; if (!t || t[0] !== p) return fail('Wrong username or password.', { '#le': u }); who.set(t[1]); tell('session'); R = { n: 'sites' }; push(R, true); return boot(); }
     busy = true; ev.target.querySelector('.b').disabled = true;
-    try { const k = await keyOf(u, p), a = await api({ action: 'login', username: u, key: k, token: '' }); await saveSession({ link: LINK, token: a.token, me: a.me, must: a.must }); oldKey = a.must ? k : null; busy = false; syncErr = ''; R = { n: a.must ? 'password' : 'sites' }; push(R, true); a.must ? render() : await boot(); }
+    try { const k = await keyOf(u, p), a = await api({ action: 'login', username: u, key: k, token: '' }); await saveSession({ link: LINK, token: a.token, me: a.me, must: a.must }); tell('session'); oldKey = a.must ? k : null; busy = false; syncErr = ''; R = { n: a.must ? 'password' : 'sites' }; push(R, true); a.must ? render() : await boot(); }
     catch (x) { fail(navigator.onLine ? explain(x) : 'You need internet for the first login on this phone.', { '#le': u }); } return; }
   if (id === 'newpass') { const n = val('#p1'), p0 = val('#p0'); if (n !== val('#p2')) return fail('The two passwords are not the same.'); busy = true; ev.target.querySelector('.b').disabled = true;
-    try { const u = SES.me.username, a = await api({ action: 'password', old: oldKey || await keyOf(u, p0), key: await keyOf(u, n) }); await saveSession({ link: LINK, token: a.token, me: a.me }); oldKey = null; busy = false; R = { n: 'sites' }; push(R, true); await boot(); toast('Password changed'); }
+    try { const u = SES.me.username, a = await api({ action: 'password', old: oldKey || await keyOf(u, p0), key: await keyOf(u, n) }); await saveSession({ link: LINK, token: a.token, me: a.me }); tell('session'); oldKey = null; busy = false; R = { n: 'sites' }; push(R, true); await boot(); toast('Password changed'); }
     catch (x) { fail(explain(x)); } } });
 
 /* ---------- start ---------- */
-let lock;
 async function boot(kept) {
   try {
-    if (!lock && navigator.locks) { // two open copies would overwrite each other's entries
-      const got = await new Promise((ok) => { try { navigator.locks.request('site-expenses', { ifAvailable: true }, (l) => { ok(!!l); return l && new Promise(() => {}); }).catch(() => ok(true)); } catch { ok(true); } });
-      if (!got) throw new Error('The app is already open in another tab. Close that tab, then try again.'); lock = true;
-    }
     LINK = cfg.sync || await idb.get('kv', 'link') || ''; LIVE = !!LINK;
     if (LIVE) { SES = await idb.get('kv', 'session') || null; if (SES && SES.link !== LINK) SES = null; if (!SES) { R = { n: 'login', err: R.err }; return render(); } ME = SES.me; if (SES.must) { R = { n: 'password' }; return render(); } }
     else if (!who.get()) { R = { n: ['login', 'connect'].includes(R.n) ? R.n : 'login', err: R.err }; return render(); }
