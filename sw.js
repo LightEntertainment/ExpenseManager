@@ -1,15 +1,19 @@
 // Keeps a copy of the app on the phone so that it opens with no internet.
-// Each file is shown from the phone and refreshed in the background, so an update appears the next time the app opens.
+// With internet, the newest version is used. If there is none, or it is very slow, the saved copy opens instead.
 const NAME = 'site-expenses', FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url), mine = u.origin === location.origin, font = /^fonts\.(googleapis|gstatic)\.com$/.test(u.hostname);
   if (e.request.method !== 'GET' || !(mine || font)) return;
-  e.respondWith(caches.open(NAME).then(async (c) => {
-    const had = await c.match(e.request, { ignoreSearch: mine });
-    const fresh = fetch(e.request, mine ? { cache: 'no-cache' } : {}).then((r) => { if (r.ok || r.type === 'opaque') c.put(e.request, r.clone()); return r; });
-    if (had) { e.waitUntil(fresh.catch(() => {})); return had; }
-    return fresh;
-  }));
+  const key = mine ? u.origin + u.pathname : e.request.url;
+  const saved = caches.open(NAME).then((c) => c.match(key));
+  const fresh = fetch(mine ? new Request(e.request.url, { cache: 'no-cache' }) : e.request).then(async (r) => { if (r.ok || r.type === 'opaque') { const copy = r.clone(); await (await caches.open(NAME)).put(key, copy); } return r; });
+  e.waitUntil(fresh.catch(() => {}));
+  e.respondWith((async () => {
+    const had = await saved;
+    if (!had) return fresh;
+    if (font) return had;
+    return Promise.race([fresh.then((r) => r.ok ? r : had, () => had), new Promise((ok) => setTimeout(() => ok(had), 4000))]);
+  })());
 });
