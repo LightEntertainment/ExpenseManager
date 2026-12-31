@@ -20,10 +20,11 @@ const T = {
   materials: { tab: 'Materials', f: { name: 'name', unit: 'name', hsn: text, gst: pct } },
   vendors: { tab: 'Vendors', f: { name: 'name', mobile: text } },
   contracts: { tab: 'Contracts', f: { site: 'sites', material: 'materials', vendor: 'vendors', qty: pos, rate: pos, start: opt, until: opt, terms: text } },
-  deliveries: { tab: 'Deliveries', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, due: date, delivered_on: opt, note: text } },
+  deliveries: { tab: 'Deliveries', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, due: date, delivered_on: opt, note: text, purchase: text } },
   purchases: { tab: 'Purchases', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, rate: pos, gst: pct, date: date, note: text, photo: text, status: 'status', owner_note: text } },
   funds: { tab: 'Customer funds', owner: true, f: { site: 'sites', amount: pos, date: date, stage: text, mode: text, ref: text } },
-  payments: { tab: 'Payments', owner: true, f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text } },
+  payments: { tab: 'Payments', owner: true, f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
+  reminders: { tab: 'Reminders', owner: true, f: { site: 'sites', kind: text, vendor: '?vendors', purchase: text, amount: money, due: date, note: text, done_on: opt } },
   files: { tab: 'Files', f: { site: 'sites', folder: 'name', name: 'name', type: text, size: money, date: date } },
   enquiries: { tab: 'Enquiries', owner: true, f: { date: date, time: text, name: 'name', phone: text, email: text, type: text, location: text, budget: text, details: text, source: text, status: 'stage', note: text } }
 };
@@ -31,14 +32,15 @@ const ORDER = Object.keys(T);
 const VIEW = {
   sites: [['Site', (r) => r.name], ['Address', (r) => r.address], ['Customer', (r) => r.customer], ['Mobile', (r) => r.mobile], ['Start', (r) => r.start], ['Finish', (r) => r.finish]],
   site_money: [['Site', (r, n) => n('sites', r.id)], ['Contract value', (r, n, db) => { const q = db.quotes && db.quotes.get(r.id); return q && q.base > 0 ? quoteSum(q).total : r.contract_value; }], ['Budget', (r) => r.budget]],
-  quotes: [['Site', (r, n) => n('sites', r.id)], ['Work value', (r) => r.base], ['Stages', (r) => r.stages.map((x) => x.n + ': ' + r2(stageAmt(r, x))).join('\n')], ['Additional cost', (r) => r.extra], ['Contingency', (r) => quoteSum(r).cont], ['Discount', (r) => quoteSum(r).disc], ['Before GST', (r) => quoteSum(r).net], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => quoteSum(r).gst], ['Total', (r) => quoteSum(r).total]],
+  quotes: [['Site', (r, n) => n('sites', r.id)], ['Stage now', (r) => { const s = r.stages.find((x) => !x.done); return s ? s.n : r.stages.length ? 'All finished' : ''; }], ['Work value', (r) => r.base], ['Stages', (r) => r.stages.map((x) => x.n + ': ' + r2(stageAmt(r, x))).join('\n')], ['Additional cost', (r) => r.extra], ['Contingency', (r) => quoteSum(r).cont], ['Discount', (r) => quoteSum(r).disc], ['Before GST', (r) => quoteSum(r).net], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => quoteSum(r).gst], ['Total', (r) => quoteSum(r).total]],
   materials: [['Material', (r) => r.name], ['Unit', (r) => r.unit], ['HSN', (r) => r.hsn], ['GST %', (r) => r.gst]],
   vendors: [['Vendor', (r) => r.name], ['Mobile', (r) => r.mobile]],
   contracts: [['Site', site], ['Material', mat], ['Vendor', ven], ['Agreed quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['Value', (r) => r2(r.qty * r.rate)], ['Start', (r) => r.start], ['Valid until', (r) => r.until], ['Terms', (r) => r.terms]],
-  deliveries: [['Due', (r) => r.due], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Delivered on', (r) => r.delivered_on || 'Not yet'], ['Note', (r) => r.note]],
-  purchases: [['Date', (r) => r.date], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => r2(r2(r.qty * r.rate) * (r.gst || 0) / 100)], ['Amount', (r) => r2(r2(r.qty * r.rate) * (1 + (r.gst || 0) / 100))], ['Rate from', (r) => r.contract ? 'Contract' : 'New entry'], ['Status', (r) => ({ waiting: 'Waiting', approved: 'Approved', returned: 'Sent back' })[r.status]], ['Note', (r) => r.note], ['Bill photo', (r, n, db) => { const f = db.files && db.files.get(r.photo); return f ? f.url : ''; }], ['Added by', (r) => r.by]],
+  deliveries: [['Due', (r) => r.due], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Delivered on', (r) => r.delivered_on || 'Not yet'], ['Bill amount', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? billOf(p) : ''; }], ['Note', (r) => r.note]],
+  purchases: [['Date', (r) => r.date], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => r2(r2(r.qty * r.rate) * (r.gst || 0) / 100)], ['Amount', (r) => billOf(r)], ['Rate from', (r) => r.contract ? 'Contract' : 'New entry'], ['Status', (r) => ({ waiting: 'Waiting', approved: 'Approved', returned: 'Sent back' })[r.status]], ['Note', (r) => r.note], ['Bill photo', (r, n, db) => { const f = db.files && db.files.get(r.photo); return f ? f.url : ''; }], ['Added by', (r) => r.by]],
   funds: [['Date', (r) => r.date], ['Site', site], ['Amount', (r) => r.amount], ['Payment for', (r) => r.stage], ['Received by', (r) => r.mode], ['Reference', (r) => r.ref]],
-  payments: [['Date', (r) => r.date], ['Site', site], ['Paid to', (r, n) => r.vendor ? n('vendors', r.vendor) : r.payee], ['Amount', (r) => r.amount], ['Paid by', (r) => r.mode], ['Reference', (r) => r.ref]],
+  payments: [['Date', (r) => r.date], ['Site', site], ['Paid to', (r, n) => r.vendor ? n('vendors', r.vendor) : r.payee], ['Amount', (r) => r.amount], ['Paid by', (r) => r.mode], ['Reference', (r) => r.ref], ['For the bill', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? n('materials', p.material) + ', ' + p.date : ''; }]],
+  reminders: [['Date', (r) => r.due], ['Site', site], ['What', (r) => ({ vendor: 'Pay vendor', customer: 'Ask customer' })[r.kind] || 'Other'], ['Vendor', ven], ['Amount', (r) => r.amount || ''], ['Note', (r) => r.note], ['Done on', (r) => r.done_on || 'Not yet']],
   files: [['Date', (r) => r.date], ['Site', site], ['Folder', (r) => r.folder], ['File', (r) => r.name], ['Link', (r) => r.url], ['Added by', (r) => r.by]],
   enquiries: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Name', (r) => r.name], ['Phone', (r) => r.phone], ['Email', (r) => r.email], ['Project type', (r) => r.type], ['Location', (r) => r.location], ['Budget', (r) => r.budget], ['Details', (r) => r.details], ['Status', (r) => ({ new: 'New', contacted: 'Contacted', won: 'Won', rejected: 'Rejected' })[r.status]], ['Our note', (r) => r.note], ['Came from', (r) => r.source]]
 };
@@ -46,6 +48,7 @@ function site(r, n) { return n('sites', r.site); }
 function mat(r, n) { return n('materials', r.material); }
 function ven(r, n) { return n('vendors', r.vendor); }
 function unitOf(r, n, db) { const m = db.materials.get(r.material); return m ? m.unit : ''; }
+function billOf(p) { return r2(r2(p.qty * p.rate) * (1 + (p.gst || 0) / 100)); }
 function stageAmt(q, s) { return q.split === 'percent' ? q.base * s.v / 100 : s.v; }
 function quoteSum(q) {
   const cont = r2(q.cont_in === '%' ? q.base * q.cont / 100 : q.cont), disc = r2(q.disc_in === '%' ? (q.base + q.extra + cont) * q.disc / 100 : q.disc);
@@ -214,6 +217,7 @@ function loadAll(ss, fix) {
   moved.forEach((t) => redraw(ss, db, t));
   return db;
 }
+function day(x) { return /^\d{4}-\d\d-\d\d$/.test(String(x || '')) ? String(x) : null; }
 function clean(db, t, x) {
   const o = { id: id(x.id) };
   Object.keys(T[t].f).forEach((k) => {
@@ -222,7 +226,7 @@ function clean(db, t, x) {
     else if (kind === money || kind === pos) { v = Number(v); if (!isFinite(v) || v < 0 || (kind === pos && v === 0) || v > 1e12) stop('bad', 'An amount or quantity is not right.'); }
     else if (kind === date || kind === opt) { v = v || null; if (v ? !/^\d{4}-\d\d-\d\d$/.test(v) : kind === date) stop('bad', 'A date is missing.'); }
     else if (kind === pct) { v = v == null || v === '' ? null : Number(v); if (v !== null && !(v >= 0 && v <= 100)) stop('bad', 'The GST rate is not right.'); }
-    else if (kind === 'stages') { v = (Array.isArray(v) ? v : []).slice(0, 40).map((s) => ({ n: String(s && s.n || '').trim().slice(0, 80), v: Number(s && s.v) || 0 })); if (v.some((s) => !s.n || s.v < 0 || s.v > 1e12)) stop('bad', 'A stage is not right.'); }
+    else if (kind === 'stages') { v = (Array.isArray(v) ? v : []).slice(0, 40).map((s) => ({ n: String(s && s.n || '').trim().slice(0, 80), v: Number(s && s.v) || 0, done: day(s && s.done), plan: day(s && s.plan) })); if (v.some((s) => !s.n || s.v < 0 || s.v > 1e12)) stop('bad', 'A stage is not right.'); }
     else if (kind === 'stage') { if (['new', 'contacted', 'won', 'rejected'].indexOf(v) < 0) stop('bad', 'The status is not right.'); }
     else if (kind === 'status') { if (['waiting', 'approved', 'returned'].indexOf(v) < 0) stop('bad', 'The status is not right.'); }
     else { const ref = kind.replace('?', ''); v = v || null; if (!v && kind[0] !== '?') stop('bad', 'Something is missing in this entry.'); if (v && !db[ref].has(v)) stop('bad', 'It uses a ' + ref.replace(/s$/, '') + ' that was deleted.'); }
@@ -237,7 +241,7 @@ function checkRights(me, t, old, row, del) {
     t === 'purchases' ? (!old || (mine && old.status !== 'approved')) && (del || row.status === 'waiting') :
     t === 'sites' || t === 'quotes' ? !del :
     t === 'materials' || t === 'vendors' ? !old && !del :
-    t === 'deliveries' ? !del :
+    t === 'deliveries' ? !del || !old.delivered_on :
     t === 'files' ? del && mine && old.folder !== PRIVATE : false;
   if (!ok) stop('no', 'Your account is not allowed to make this change.');
 }
