@@ -89,14 +89,24 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
 .ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;color:var(--mut);padding:0 24px}.pg{background:#fff;margin:0 0 10px;box-shadow:0 1px 4px rgb(0 24 61/.2)}.pg canvas{width:100%;height:100%;display:block}
 .vb{display:flex;align-items:center;gap:6px;padding:9px 12px}.vb p{flex:1;white-space:nowrap;font-size:13.5px}.vb span{min-width:44px;text-align:center;font-weight:600}.vb button{border:0;background:var(--sky);color:var(--blue);min-width:42px;min-height:46px;border-radius:14px;font-weight:700;font-size:20px;padding:0 10px}.vb .fu{font-size:15px;margin-left:auto}
 .vw.max{position:fixed;inset:0;z-index:8;border-radius:0}.vw.max .vp{height:auto;flex:1}.vw.max .vb{padding-bottom:calc(9px + env(safe-area-inset-bottom))}
+.tg{flex:none;border-radius:99px;padding:3px 11px;font-size:13.5px;font-weight:600;align-self:center;background:var(--sky);color:var(--blue)}.tg.new{background:var(--blue);color:#fff}.tg.won{background:var(--gdeep);color:#fff}.tg.rejected{background:#E4E9F0;color:var(--mut)}.s4 button{font-size:14px}
+.sg{display:grid;grid-template-columns:130px minmax(0,1fr) 46px;gap:6px 8px;align-items:center;background:#fff;border-radius:18px;padding:10px;box-shadow:var(--sh)}.sg input[data-sk=n]{grid-column:1/4}.sg input,.un input,.un select{height:50px;width:100%;padding:0 13px;border:1px solid var(--edge);border-radius:14px;background:#fff;font-size:16.5px}.sg button{border:0;background:none;height:50px;font-size:24px;color:var(--mut)}.sg .mut{grid-column:2;grid-row:2;font-size:15px}.sg button{grid-column:3;grid-row:2}
+.un{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:8px}.qt{display:flex;flex-direction:column;gap:9px}.row+.qt,.qt:not(:first-child){border-top:1px solid var(--line,#DCE4EF);margin-top:13px;padding-top:13px}.big2{font-size:19px;border-top:1px solid #DCE4EF;padding-top:10px}
+.tb{width:100%;border-collapse:collapse;font-size:15px}.tb th{font-weight:500;color:var(--mut);text-align:right;padding:0 0 8px}.tb td{padding:9px 0;text-align:right;border-top:1px solid #DCE4EF}.tb th:first-child,.tb td:first-child{text-align:left}.tb tfoot td{font-weight:700}.s4 button{padding:4px 2px}
+.stg{color:var(--blue);font-weight:600!important;font-size:inherit!important}.ok{color:var(--gdeep)}.cal{display:inline-flex;align-items:center;min-height:44px;margin-bottom:-10px;font-weight:600;color:var(--blue);text-decoration:none}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <div id="app"><div class="lo"><img src="logo.webp" width="720" height="330" alt="LPK Construction: We Build Your Dream House"><p class="mut" style="margin-top:14px">Opening your sites</p></div></div>
 <div id="sheet"></div><div id="toast" role="status"></div>
-<script src="config.js?v=9"></script>
+<script>
+// If the app itself cannot start, say so instead of staying on the opening screen.
+(function () { var t, stop = function () { if (window.APP_OK) return; var p = document.querySelector('#app .mut'); if (p) p.textContent = navigator.onLine ? 'The app needs an update. Please contact the admin.' : 'There is no internet connection. Connect once to open the app.'; };
+  addEventListener('error', function () { clearTimeout(t); t = setTimeout(stop, 300); }, true); t = setTimeout(stop, 20000); })();
+</script>
+<script src="config.js?v=11"></script>
 <!-- Raise the number when app.js or config.js changes, so browsers do not reuse an old copy. -->
-<script src="app.js?v=9"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
