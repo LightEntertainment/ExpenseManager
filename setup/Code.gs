@@ -16,14 +16,14 @@ const uuid = 'uuid', text = 'text', money = 'money', pct = 'pct', pos = 'pos', d
 const T = {
   sites: { tab: 'Sites', f: { name: 'name', address: text, customer: text, mobile: text, start: opt, finish: opt } },
   site_money: { tab: 'Site budgets', owner: true, f: { contract_value: money, budget: money } },
-  quotes: { tab: 'Site estimates', f: { base: money, split: text, stages: 'stages', extra: money, cont: money, cont_in: text, disc: money, disc_in: text, gst: pct } },
+  quotes: { tab: 'Site estimates', f: { base: money, split: text, stages: 'stages', extras: 'stages', extra: money, cont: money, cont_in: text, disc: money, disc_in: text, gst: pct } },
   materials: { tab: 'Materials', f: { name: 'name', unit: 'name', hsn: text, gst: pct } },
   vendors: { tab: 'Vendors', f: { name: 'name', mobile: text } },
   contracts: { tab: 'Contracts', f: { site: 'sites', material: 'materials', vendor: 'vendors', qty: pos, rate: pos, start: opt, until: opt, terms: text } },
   deliveries: { tab: 'Deliveries', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, due: date, delivered_on: opt, note: text, purchase: text } },
   purchases: { tab: 'Purchases', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, rate: pos, gst: pct, date: date, note: text, photo: text, status: 'status', owner_note: text } },
-  funds: { tab: 'Customer funds', owner: true, f: { site: 'sites', amount: pos, date: date, stage: text, mode: text, ref: text } },
-  payments: { tab: 'Payments', owner: true, f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
+  funds: { tab: 'Customer funds', f: { site: 'sites', amount: pos, date: date, stage: text, mode: text, ref: text } },
+  payments: { tab: 'Payments', f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
   reminders: { tab: 'Reminders', owner: true, f: { site: 'sites', kind: text, vendor: '?vendors', purchase: text, amount: money, due: date, note: text, done_on: opt } },
   files: { tab: 'Files', f: { site: 'sites', folder: 'name', name: 'name', type: text, size: money, date: date } },
   enquiries: { tab: 'Enquiries', owner: true, f: { date: date, time: text, name: 'name', phone: text, email: text, type: text, location: text, budget: text, details: text, source: text, status: 'stage', note: text } }
@@ -32,7 +32,7 @@ const ORDER = Object.keys(T);
 const VIEW = {
   sites: [['Site', (r) => r.name], ['Address', (r) => r.address], ['Customer', (r) => r.customer], ['Mobile', (r) => r.mobile], ['Start', (r) => r.start], ['Finish', (r) => r.finish]],
   site_money: [['Site', (r, n) => n('sites', r.id)], ['Contract value', (r, n, db) => { const q = db.quotes && db.quotes.get(r.id); return q && q.base > 0 ? quoteSum(q).total : r.contract_value; }], ['Budget', (r) => r.budget]],
-  quotes: [['Site', (r, n) => n('sites', r.id)], ['Stage now', (r) => { const s = r.stages.find((x) => !x.done); return s ? s.n : r.stages.length ? 'All finished' : ''; }], ['Work value', (r) => r.base], ['Stages', (r) => r.stages.map((x) => x.n + ': ' + r2(stageAmt(r, x))).join('\n')], ['Additional cost', (r) => r.extra], ['Contingency', (r) => quoteSum(r).cont], ['Discount', (r) => quoteSum(r).disc], ['Before GST', (r) => quoteSum(r).net], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => quoteSum(r).gst], ['Total', (r) => quoteSum(r).total]],
+  quotes: [['Site', (r, n) => n('sites', r.id)], ['Stage now', (r) => { const s = r.stages.find((x) => !x.done); return s ? s.n : r.stages.length ? 'All finished' : ''; }], ['Work value', (r) => r.base], ['Stages', (r) => r.stages.map((x) => x.n + ': ' + r2(stageAmt(r, x))).join('\n')], ['Additional work', (r) => (r.extras || []).map((x) => x.n + ': ' + r2(x.v)).join('\n')], ['Additional cost', (r) => r.extra], ['Contingency', (r) => quoteSum(r).cont], ['Discount', (r) => quoteSum(r).disc], ['Before GST', (r) => quoteSum(r).net], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => quoteSum(r).gst], ['Total', (r) => quoteSum(r).total]],
   materials: [['Material', (r) => r.name], ['Unit', (r) => r.unit], ['HSN', (r) => r.hsn], ['GST %', (r) => r.gst]],
   vendors: [['Vendor', (r) => r.name], ['Mobile', (r) => r.mobile]],
   contracts: [['Site', site], ['Material', mat], ['Vendor', ven], ['Agreed quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['Value', (r) => r2(r.qty * r.rate)], ['Start', (r) => r.start], ['Valid until', (r) => r.until], ['Terms', (r) => r.terms]],
