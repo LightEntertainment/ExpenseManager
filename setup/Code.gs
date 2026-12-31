@@ -7,7 +7,7 @@
  * in the app: edits typed into the Sheet are not sent back to the phones.
  */
 const ROOT = 'Site Expenses';
-const FOLDERS = ['Material bills', 'Site plans', 'Site photos', 'Customer images', 'Other documents', 'Owner documents'];
+const FOLDERS = ['Material bills', 'Customer bills', 'Site plans', 'Site photos', 'Customer images', 'Other documents', 'Owner documents'];
 const PRIVATE = 'Owner documents';
 const START_KEY = 'df8582aedb41407bab606d82269e2f9609246e37fd14f5cfca507e626bd5a3ee'; // owner / owner123, must be changed at first login
 const DAY = 86400000, MAX_FILE = 10 * 1024 * 1024;
@@ -26,6 +26,7 @@ const T = {
   payments: { tab: 'Payments', f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
   reminders: { tab: 'Reminders', owner: true, f: { site: 'sites', kind: text, vendor: '?vendors', purchase: text, amount: money, due: date, note: text, done_on: opt } },
   files: { tab: 'Files', f: { site: 'sites', folder: 'name', name: 'name', type: text, size: money, date: date } },
+  sends: { tab: 'WhatsApp history', f: { date: date, time: text, site: text, party: text, who: text, phone: text, vendor: text, what: text, message: 'long', file: text, link: text } },
   enquiries: { tab: 'Enquiries', owner: true, f: { date: date, time: text, name: 'name', phone: text, email: text, type: text, location: text, budget: text, details: text, source: text, status: 'stage', note: text } }
 };
 const ORDER = Object.keys(T);
@@ -42,6 +43,7 @@ const VIEW = {
   payments: [['Date', (r) => r.date], ['Site', site], ['Paid to', (r, n) => r.vendor ? n('vendors', r.vendor) : r.payee], ['Amount', (r) => r.amount], ['Paid by', (r) => r.mode], ['Reference', (r) => r.ref], ['For the bill', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? n('materials', p.material) + ', ' + p.date : ''; }]],
   reminders: [['Date', (r) => r.due], ['Site', site], ['What', (r) => ({ vendor: 'Pay vendor', customer: 'Ask customer' })[r.kind] || 'Other'], ['Vendor', ven], ['Amount', (r) => r.amount || ''], ['Note', (r) => r.note], ['Done on', (r) => r.done_on || 'Not yet']],
   files: [['Date', (r) => r.date], ['Site', site], ['Folder', (r) => r.folder], ['File', (r) => r.name], ['Link', (r) => r.url], ['Added by', (r) => r.by]],
+  sends: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Site', site], ['Sent to', (r) => r.who], ['Phone', (r) => r.phone], ['About', (r) => r.what], ['Message', (r) => r.message], ['PDF', (r, n, db) => { const f = db.files && db.files.get(r.file); return f ? f.url : ''; }], ['Sent by', (r) => r.by]],
   enquiries: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Name', (r) => r.name], ['Phone', (r) => r.phone], ['Email', (r) => r.email], ['Project type', (r) => r.type], ['Location', (r) => r.location], ['Budget', (r) => r.budget], ['Details', (r) => r.details], ['Status', (r) => ({ new: 'New', contacted: 'Contacted', won: 'Won', rejected: 'Rejected' })[r.status]], ['Our note', (r) => r.note], ['Came from', (r) => r.source]]
 };
 function site(r, n) { return n('sites', r.site); }
@@ -225,6 +227,7 @@ function clean(db, t, x) {
     if (kind === text || kind === 'name') { v = String(v == null ? '' : v).trim().slice(0, 500); if (kind === 'name' && !v) stop('bad', 'A name is missing.'); }
     else if (kind === money || kind === pos) { v = Number(v); if (!isFinite(v) || v < 0 || (kind === pos && v === 0) || v > 1e12) stop('bad', 'An amount or quantity is not right.'); }
     else if (kind === date || kind === opt) { v = v || null; if (v ? !/^\d{4}-\d\d-\d\d$/.test(v) : kind === date) stop('bad', 'A date is missing.'); }
+    else if (kind === 'long') v = String(v == null ? '' : v).slice(0, 4000);
     else if (kind === pct) { v = v == null || v === '' ? null : Number(v); if (v !== null && !(v >= 0 && v <= 100)) stop('bad', 'The GST rate is not right.'); }
     else if (kind === 'stages') { v = (Array.isArray(v) ? v : []).slice(0, 40).map((s) => ({ n: String(s && s.n || '').trim().slice(0, 80), v: Number(s && s.v) || 0, done: day(s && s.done), plan: day(s && s.plan) })); if (v.some((s) => !s.n || s.v < 0 || s.v > 1e12)) stop('bad', 'A stage is not right.'); }
     else if (kind === 'stage') { if (['new', 'contacted', 'won', 'rejected'].indexOf(v) < 0) stop('bad', 'The status is not right.'); }
@@ -234,13 +237,13 @@ function clean(db, t, x) {
   });
   return o;
 }
-function allowed(me, t, r) { return me.role === 'owner' || (!T[t].owner && !(t === 'files' && r && r.folder === PRIVATE)); }
+function allowed(me, t, r) { return me.role === 'owner' || (!T[t].owner && !(t === 'files' && r && r.folder === PRIVATE) && !(t === 'sends' && r && (r.party === 'enquiry' || r.party === 'report'))); }
 function checkRights(me, t, old, row, del) {
   if (me.role === 'owner') return;
   const mine = old && old.created_by === me.id, ok =
     t === 'purchases' ? (!old || (mine && old.status !== 'approved')) && (del || row.status === 'waiting') :
     t === 'sites' || t === 'quotes' ? !del :
-    t === 'materials' || t === 'vendors' ? !old && !del :
+    t === 'materials' || t === 'vendors' || t === 'sends' ? !old && !del && allowed(me, t, row) :
     t === 'deliveries' ? !del || !old.delivered_on :
     t === 'files' ? del && mine && old.folder !== PRIVATE : false;
   if (!ok) stop('no', 'Your account is not allowed to make this change.');
@@ -294,7 +297,7 @@ function sync(ss, me, q) {
           const twin = Array.from(db[op.t].values()).find((y) => y.name.toLowerCase() === row.name.toLowerCase());
           if (twin) { map[op.id] = twin.id; r.ok = true; r.remap = twin.id; results.push(r); return; }
         }
-        if (op.t === 'purchases') { row.created_by = old ? old.created_by : me.id; row.by = old ? old.by : me.name; }
+        if (op.t === 'purchases' || op.t === 'sends') { row.created_by = old ? old.created_by : me.id; row.by = old ? old.by : me.name; }
         if (op.t === 'files') ['created_by', 'by', 'drive', 'url', 'folder', 'site', 'size', 'type'].forEach((k) => { row[k] = old[k]; });
         row._rev = nextRev(); row._op = op.op; row._row = old && old._row;
         write(ss, db, op.t, row);
@@ -342,6 +345,7 @@ function upload(ss, me, q) {
   row.size = bytes.length; row.drive = f.getId(); row.url = f.getUrl(); row.created_by = me.id; row.by = me.name; row._rev = nextRev(); row._op = q.op;
   write(ss, db, 'files', row);
   db.purchases.forEach((p) => { if (p.photo === row.id) write(ss, db, 'purchases', p); }); // adds the photo link to its purchase
+  db.sends.forEach((p) => { if (p.file === row.id) write(ss, db, 'sends', p); });
   return { ok: true, row: strip(row) };
 }
 function readFile(ss, me, q) {
