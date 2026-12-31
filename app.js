@@ -134,8 +134,8 @@ const Store = {
 };
 
 /* ---------- Google: login and sync ---------- */
-async function api(q) {
-  const c = new AbortController(), t = setTimeout(() => c.abort(), 120000);
+async function api(q, wait = 120000) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), wait);
   try {
     // Sent as plain text on purpose: Google Apps Script cannot answer the browser's extra check for JSON.
     const a = await fetch(LINK, { method: 'POST', body: JSON.stringify({ token: SES?.token, ...q }), signal: c.signal }), s = await a.text(); let o;
@@ -149,7 +149,9 @@ async function keyOf(username, password) {
   return [...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: e.encode('site-expenses:' + username.trim().toLowerCase()), iterations: 200000 }, k, 256))].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 const saveSession = (s) => { SES = s; return s ? idb.put('kv', 'session', s) : idb.del('kv', 'session'); };
-let syncing = false, syncErr = '', lt;
+let syncing = false, syncErr = '', lt, UP = null, pause = 15000;
+const setFile = (id, o) => commit({ ...ST, D: { ...D, files: D.files.map((x) => x.id === id ? { ...x, ...o } : x) } });
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const later = () => { if (LIVE) { clearTimeout(lt); lt = setTimeout(() => sync(), 1500); paintSync(); } };
 const waiting = () => Object.keys(ST?.OUT || {}).length + (D.files || []).filter((x) => x._local).length;
 const mapIds = (o, from, to) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, REF[k] && v === from ? to : v]));
@@ -185,24 +187,43 @@ async function syncNow(manual) {
   syncing = true; syncErr = ''; paintSync(); const me = SES;
   try {
     await round(); let sent = 0;
-    for (const f of D.files.filter((x) => x._local && by('sites', x.site))) {
-      const b = await idb.get('blobs', f.id); let row;
-      if (!b) { await commit({ ...ST, D: { ...D, files: D.files.filter((x) => x.id !== f.id) } }); continue; }
-      const data = await new Promise((ok, no) => { const q = new FileReader(); q.onload = () => ok(q.result.split(',')[1]); q.onerror = no; q.readAsDataURL(b); });
-      ({ row } = await api({ action: 'upload', op: f.id, row: bare(f), data })); sent++;
-      await commit({ ...ST, D: { ...D, files: D.files.filter((x) => x.id !== f.id).concat(row) } }); paintSync();
+    const list = D.files.filter((x) => x._local && !x._err && by('sites', x.site)); let net = null;
+    for (const [i, f] of list.entries()) {
+      if (!by('files', f.id)?._local) continue; // deleted meanwhile
+      UP = { id: f.id, i: i + 1, of: list.length }; paintSync();
+      const b = await idb.get('blobs', f.id);
+      if (!b) { await setFile(f.id, { _err: 'This file is no longer on this phone. Delete it and add it again.' }); continue; }
+      for (let go = 0; ; go++) {
+        try {
+          const data = await new Promise((ok, no) => { const q = new FileReader(); q.onload = () => ok(q.result.split(',')[1]); q.onerror = () => no(Object.assign(new Error('This phone could not read the file. Delete it and add it again.'), { code: 'bad' })); q.readAsDataURL(b); });
+          const { row } = await api({ action: 'upload', op: f.id, row: bare(f), data }, 300000); sent++;
+          await commit({ ...ST, D: { ...D, files: D.files.some((x) => x.id === f.id) ? D.files.filter((x) => x.id !== f.id).concat(row) : D.files } }); break;
+        } catch (e) {
+          if (e.code === 'login') throw e;
+          if (e.code === 'bad' || e.code === 'no') { await setFile(f.id, { _err: explain(e) }); break; }
+          if (go < 2 && navigator.onLine) { await nap(e.code === 'busy' ? 6000 : 2500); continue; }
+          net = e; break; // stays in the queue
+        }
+      }
+      if (net && !navigator.onLine) break;
     }
+    UP = null; if (net) throw net;
     if (sent) await round();
-    await commit({ ...ST, last: Date.now() });
+    await commit({ ...ST, last: Date.now() }); pause = 15000;
     if (manual) toast(ST.ISS.length ? 'Synced. Some entries need your answer.' : 'Synced with Google');
   } catch (e) { if (SES === me || SES) { syncErr = explain(e); if (e.code === 'login') await saveSession({ ...SES, expired: true }); if (manual) toast(syncErr); } }
-  syncing = false; if (!SES) return;
+  syncing = false; UP = null; if (!SES) return;
+  if (!SES.expired && navigator.onLine && (Object.keys(ST.OUT).length || D.files.some((x) => x._local && !x._err))) { clearTimeout(lt); lt = setTimeout(() => sync(), pause); pause = Math.min(pause * 2, 300000); }
   if (!F && !S && !busy) render(); else paintSync();
 }
-const syncText = () => syncing ? 'Syncing' + (waiting() ? `, ${waiting()} to send` : '') : SES?.expired ? 'Log in again to sync' : syncErr ? 'Not synced. Tap for details' : ST.ISS.length ? `${ST.ISS.length} need your answer` : !navigator.onLine ? `Offline${waiting() ? `, ${waiting()} to send` : ''}` : waiting() ? `${waiting()} to send` : ST.last ? 'Synced ' + new Date(ST.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet';
+const upText = () => UP ? `Uploading ${UP.i} of ${UP.of}` : '';
+const syncText = () => UP ? upText() : syncing ? 'Syncing' + (waiting() ? `, ${waiting()} to send` : '') : SES?.expired ? 'Log in again to sync' : syncErr ? 'Not synced. Tap for details' : ST.ISS.length ? `${ST.ISS.length} need your answer` : !navigator.onLine ? `Offline${waiting() ? `, ${waiting()} to send` : ''}` : waiting() ? `${waiting()} to send` : ST.last ? 'Synced ' + new Date(ST.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet';
 // Only shown once a Google Sheet is connected. In the trial, "Connect Google Sheet" is on the login and More screens.
 const strip = () => LIVE && h`<div class="trial row ${waiting() || syncErr || SES?.expired || ST.ISS.length ? 'hot' : ''}" style="align-items:center"><button class="lk" data-a="go" data-to="sync" data-p="{}" id="synct">${syncText()}</button><button class="b sm s" style="width:auto;min-height:44px" data-a="sync" id="syncb" ${syncing ? 'disabled' : ''}>Sync</button></div>`;
-const paintSync = () => { if ($('#synct')) { $('#synct').closest('.trial').classList.toggle('hot', !!(waiting() || syncErr || SES?.expired || ST.ISS.length)); $('#synct').textContent = syncText(); $('#syncb').disabled = syncing; } };
+const fileState = (x) => !LIVE || !x._local ? '' : UP?.id === x.id ? 'Uploading' : x._err ? 'Not sent' : navigator.onLine ? 'Waiting' : 'Saved, no internet';
+const badge = (x) => { const t = fileState(x); return h`<span class="fs ${t === 'Uploading' ? 'on' : t === 'Not sent' ? 'no' : ''}" data-fs="${x.id}" ${t ? '' : 'hidden'}>${t}</span>`; };
+const upCard = () => { const l = D.files.filter((x) => x._local), bad = l.filter((x) => x._err).length; return h`<div class="card up" id="upc" ${LIVE && l.length ? '' : 'hidden'}><b>${UP ? upText() : bad === l.length ? `${bad} not sent` : `${l.length - bad} waiting to upload`}</b><p class="mut">${bad && !UP ? 'Open the file to see why, or press Sync.' : 'Saved on this phone. You can keep working.'}</p>${UP && h`<div class="ind"><i></i></div>`}</div>`; };
+const paintSync = () => { for (const e of document.querySelectorAll('[data-fs]')) { const x = by('files', e.dataset.fs); if (x) e.outerHTML = out(badge(x)); } if ($('#upc')) $('#upc').outerHTML = out(upCard()); if ($('#synct')) { $('#synct').closest('.trial').classList.toggle('hot', !!(waiting() || syncErr || SES?.expired || ST.ISS.length)); $('#synct').textContent = syncText(); $('#syncb').disabled = syncing; } };
 
 /* ---------- data questions ---------- */
 const by = (t, id) => (D[t] || []).find((x) => x.id === id);
@@ -232,6 +253,7 @@ const push = (r, rep) => { try { history[rep ? 'replaceState' : 'pushState']({ r
 const go = (n, p = {}, rep) => { R = { n, ...p }; F = null; S = null; push(R, rep); render(); scrollTo(0, 0); };
 const back = () => { if (history.state?.d > 0) history.back(); else go('sites', {}, true); };
 addEventListener('popstate', (e) => {
+  if (DOC?.box.classList.contains('max')) { DOC.box.querySelector('.fu').click(); return push(R); }
   if (S) { S = null; push(R); return render(); }
   R = e.state?.r || { n: 'sites' }; F = null; render(); scrollTo(0, 0);
 });
@@ -265,6 +287,11 @@ const billRows = () => { const q = (R.q || '').trim().toLowerCase(), st = R.st |
 const billTools = () => h`<div class="se">${ic('search')}<input id="q" type="search" placeholder="Material, vendor or site" aria-label="Search bills" value="${R.q || ''}"></div>${chips('st', [['all', 'All'], ['waiting', 'Waiting'], ['approved', 'Approved'], ['returned', 'Sent back']])}<div id="results" style="display:flex;flex-direction:column;gap:12px">${billRows()}</div>`;
 // Money that left or was committed: approved purchases, plus labour and other payments.
 const spends = (site) => [...D.purchases.filter((p) => p.status === 'approved').map((p) => ({ site: p.site, date: p.date, n: amt(p), k: nm('materials', p.material) })), ...D.payments.filter((p) => !p.vendor).map((p) => ({ site: p.site, date: p.date, n: num(p.amount), k: p.payee || 'Other' }))].filter((x) => !site || x.site === site);
+const vendorRows = (site) => D.vendors.map((v) => { const p = D.purchases.filter((x) => x.vendor === v.id && x.status === 'approved' && (!site || x.site === site)), n = r2(sum(p, amt)), paid = r2(sum(D.payments.filter((x) => x.vendor === v.id && (!site || x.site === site)), (x) => num(x.amount))); return { v, p, n, paid, due: r2(n - paid) }; }).filter((x) => x.p.length || x.paid).sort((a, b) => b.n - a.n || b.paid - a.paid);
+const groupBy = (l, key) => { const m = new Map(); for (const x of l) { const k = x[key], g = m.get(k) || { k, l: [], n: 0, q: 0 }; g.l.push(x); g.n = r2(g.n + amt(x)); g.q = r2(g.q + num(x.qty)); m.set(k, g); } return [...m.values()].sort((a, b) => b.n - a.n); };
+const qtyOf = (q, m) => `${num(q).toLocaleString('en-IN')} ${by('materials', m)?.unit || 'unit'}`;
+const count = (n, a) => `${n} ${a}${n === 1 ? '' : 's'}`;
+const dueText = (d) => d > 0 ? rs(d) + ' due' : d < 0 ? rs(-d) + ' paid in advance' : 'Fully paid';
 const short = (n) => n >= 1e7 ? '₹' + (n / 1e7).toFixed(1).replace(/\.0$/, '') + ' cr' : n >= 1e5 ? '₹' + (n / 1e5).toFixed(1).replace(/\.0$/, '') + ' L' : n >= 1000 ? '₹' + Math.round(n / 1000) + 'k' : '₹' + Math.round(n);
 const months = (l, count) => { const d = new Date(); return Array.from({ length: count }, (_, i) => { const m = new Date(d.getFullYear(), d.getMonth() - count + 1 + i, 1), k = iso(m).slice(0, 7); return { t: m.toLocaleDateString('en-IN', { month: 'short' }), n: sum(l.filter((x) => x.date.startsWith(k)), (x) => x.n) }; }); };
 const delCard = (x, showSite) => { const late = gap(x.due) < 0, v = by('vendors', x.vendor), what = qu(x.qty, x.material);
@@ -295,9 +322,9 @@ const V = {
   files: () => { const s = by('sites', R.id); if (!s) return gone(); const l = at('files', s.id), more = [...new Set(l.map((x) => x.folder))].filter((f) => !FOLDERS.includes(f)).sort();
     return h`${top('Photos and files', s.name)}<main><div class="card list">${[...FOLDERS, ...more].filter((f) => f !== PRIVATE || owner()).map((f) => { const n = l.filter((x) => x.folder === f).length; return item(f, n, f === PRIVATE ? 'Only owners can see this' : f === 'Material bills' ? 'Bill photos arrive here by themselves' : '', n === 1 ? 'file' : 'files', '', 'folder', { id: s.id, folder: f }, f === PRIVATE ? 'lock' : 'folder'); })}</div><p class="mut">${LIVE ? 'The same folders are in Google Drive, under Site Expenses, ' + s.name + '.' : 'When you connect Google, these folders are made in Google Drive for every site.'}</p></main>${foot(act('Add folder', 'askFolder', s.id, 's'))}`; },
   folder: () => { const s = by('sites', R.id); if (!s) return gone(); const l = newest(at('files', s.id).filter((x) => x.folder === R.folder));
-    return h`${top(R.folder, s.name)}<main>${busy && h`<p class="card">Adding files</p>`}${l.length ? h`<div class="grid">${l.map((x) => h`<button class="tile" data-a="go" data-to="file" data-p="${JSON.stringify({ id: x.id })}">${x.type === 'application/pdf' ? h`<span class="ph">PDF</span>` : h`<img alt="" data-thumb="${x.id}">`}<span>${x.name}</span>${x._local && h`<span class="mut">To send</span>`}</button>`)}</div>` : h`<p class="card mut">This folder is empty.</p>`}</main>${foot(h`<label class="b" for="i-files">Add photos or PDF</label><input id="i-files" class="sr" type="file" accept="image/*,application/pdf" multiple>`)}`; },
-  file: () => { const x = by('files', R.id); if (!x) return gone(); const pdf = x.type === 'application/pdf';
-    return h`${top(x.name, `${x.folder}, ${nm('sites', x.site)}`)}<main>${pdf ? h`<a class="b s" data-pdf="${x.id}" target="_blank" rel="noopener">Opening the PDF</a>` : h`<img class="photo" data-photo="${x.id}" alt="${x.name}">`}<div class="card"><dl><dt>Added</dt><dd>${dt(x.date)}${x.by && ` by ${x.by}`}</dd><dt>Status</dt><dd>${!LIVE ? 'On this phone' : x._local ? 'Waiting to be sent' : 'In Google Drive'}</dd></dl></div>${owner() && x.url && h`<a class="b s" href="${x.url}" target="_blank" rel="noopener">Open in Google Drive</a>`}${(owner() || x.created_by === ME.id) && act('Delete file', 'askFile', x.id, 'd')}</main>`; },
+    return h`${top(R.folder, s.name)}<main>${PREP && h`<div class="card up"><b>Preparing ${PREP.i} of ${PREP.of}</b><div class="bar"><i style="width:${PREP.i / PREP.of * 100}%"></i></div></div>`}${upCard()}${l.length ? h`<div class="grid">${l.map((x) => h`<button class="tile" data-a="go" data-to="file" data-p="${JSON.stringify({ id: x.id })}">${x.type === 'application/pdf' ? h`<span class="ph">PDF</span>` : h`<img alt="" data-thumb="${x.id}">`}<span>${x.name}</span>${badge(x)}</button>`)}</div>` : h`<p class="card mut">This folder is empty.</p>`}</main>${foot(PREP ? h`<button class="b" disabled>Preparing files</button>` : h`<label class="b" for="i-files">Add photos or PDF</label><input id="i-files" class="sr" type="file" accept="image/*,application/pdf" multiple>`)}`; },
+  file: () => { const x = by('files', R.id); if (!x) return gone();
+    return h`${top(x.name, `${x.folder}, ${nm('sites', x.site)}`)}<main><div id="doc"></div>${x._err && h`<p class="err" role="alert">${x._err}</p>`}<div class="card"><dl><dt>Added</dt><dd>${dt(x.date)}${x.by && ` by ${x.by}`}</dd><dt>Status</dt><dd>${!LIVE ? 'On this phone' : x._local ? badge(x) : 'In Google Drive'}</dd></dl></div>${LIVE && x._local && act('Try to send now', 'retry', x.id, 's')}${!window.claude && act('Save to phone', 'saveFile', x.id, 's')}${owner() && x.url && h`<a class="b s" href="${x.url}" target="_blank" rel="noopener">Open in Google Drive</a>`}${(owner() || x.created_by === ME.id) && act('Delete file', 'askFile', x.id, 'd')}</main>`; },
   fail: () => h`${top('Could not open your sites', null, false)}<main><p class="err" role="alert">${R.err}</p>${act('Try again', 'reload')}</main>`,
   sites: () => {
     const l = [...D.sites].sort((a, b) => a.name.localeCompare(b.name)), hand = sum(l, (s) => totals(s.id).hand), late = todo().filter((x) => gap(x.due) < 0), n = pending().length, d = todo().length;
@@ -314,12 +341,28 @@ const V = {
   insights: () => { if (!owner()) return gone(); const site = R.site && R.site !== 'all' ? R.site : null, l = spends(site), all = sum(l, (x) => x.n), g = {}; for (const x of l) g[x.k] = (g[x.k] || 0) + x.n;
     let p = Object.entries(g).sort((a, b) => b[1] - a[1]); if (p.length > 5) p = [...p.slice(0, 4), ['Everything else', sum(p.slice(4), (x) => x[1])]];
     const col = ['#00183D', '#0047AB', '#00A651', '#7FA8E0', '#C3CEDD'], C = 2 * Math.PI * 40; let off = 0; const six = months(l, 6), max = Math.max(1, ...six.map((x) => x.n)), sites = D.sites.filter((s) => (!site || s.id === site) && num(by('site_money', s.id)?.budget) > 0);
-    return h`${top('Insights', 'Where the money goes', false)}<main>${D.sites.length > 1 && chips('site', [['all', 'All sites'], ...D.sites.map((s) => [s.id, s.name])])}
+    const byV = R.view === 'vendors', head = h`${top('Insights', byV ? 'What you buy from each vendor' : 'Where the money goes', false)}<main><div class="seg"><button data-a="chip" data-k="view" data-id="sites" aria-pressed="${!byV}">By site</button><button data-a="chip" data-k="view" data-id="vendors" aria-pressed="${byV}">By vendor</button></div>${D.sites.length > 1 && chips('site', [['all', 'All sites'], ...D.sites.map((s) => [s.id, s.name])])}`;
+    const pdf = goBtn(h`${ic('paper')}Export to PDF`, 'report', { kind: byV ? 'vendors' : 'sites', site }, 's');
+    if (byV) { const vs = vendorRows(site), tot = sum(vs, (x) => x.n), top1 = Math.max(1, ...vs.map((x) => x.n));
+      return h`${head}${!vs.length ? h`<p class="card mut">Vendors appear here after their first approved purchase or payment.</p>` : h`<section class="hero"><p class="mut">Bought from ${count(vs.length, 'vendor')}</p><p class="big">${rs(tot)}</p><div class="pr"><span><span class="mut">Paid</span><br><b class="mid">${rs(sum(vs, (x) => x.paid))}</b></span><span><span class="mut">Due</span><br><b class="mid">${rs(sum(vs, (x) => Math.max(0, x.due)))}</b></span></div></section>
+      <div class="card list">${vs.map((x) => h`<button class="it" data-a="go" data-to="vendor" data-p="${JSON.stringify({ id: x.v.id, site })}"><span class="row"><b>${x.v.name}</b><b>${rs(x.n)}</b></span>${bar(x.n / top1 * 100)}<span class="row mut"><span>${count(x.p.length, 'purchase')}</span><span class="${x.due > 0 ? 'warn' : ''}">${dueText(x.due)}</span></span></button>`)}</div>${pdf}`}</main>${nav()}`; }
+    return h`${head}
     ${!all ? h`<p class="card mut">Charts appear here after the first approved purchase or payment.</p>` : h`<div class="card dn"><svg viewBox="0 0 100 100" role="img" aria-label="${rs(all)} spent. ${p.map(([k, n]) => `${k} ${Math.round(n / all * 100)}%`).join(', ')}"><g transform="rotate(-90 50 50)" fill="none" stroke-width="14">${p.map(([, n], i) => { const w = n / all * C, x = h`<circle cx="50" cy="50" r="40" stroke="${col[i]}" stroke-dasharray="${Math.max(0.5, w - (p.length > 1 ? 1 : 0))} ${C}" stroke-dashoffset="${-off}"/>`; off += w; return x; })}</g><text x="50" y="51" text-anchor="middle" font-family="Rupee,Outfit" font-weight="700" font-size="12" fill="#00183D">${short(all)}</text><text x="50" y="60" text-anchor="middle" font-family="Roboto" font-size="6.5" fill="#52617A">spent</text></svg>
       <div class="lg">${p.map(([k, n], i) => h`<i style="background:${col[i]}"></i><span>${k}</span><b>${rs(n)}</b><span>${Math.round(n / all * 100)}%</span>`)}</div></div>
     <div class="card"><h2 style="margin-bottom:14px">Spending by month</h2><div class="cols">${six.map((x) => h`<div><b>${x.n ? short(x.n) : ''}</b><i style="height:${Math.round(x.n / max * 72)}%"></i>${x.t}</div>`)}</div></div>`}
     ${sites.length > 0 && h`<h2>Budget used</h2><div class="card">${sites.map((s, i) => { const b = num(by('site_money', s.id).budget), u = totals(s.id).spent; return h`<div style="${i ? 'margin-top:16px' : ''}"><div class="row"><b>${s.name}</b><b class="${u > b ? 'warn' : ''}">${Math.round(u / b * 100)}%</b></div>${bar(u / b * 100, u > b)}<p class="mut">${rs(u)} of ${rs(b)}</p></div>`; })}</div>`}
-    ${D.sites.filter((s) => !site || s.id === site).map((s) => ({ s, d: sum(dues(s.id).filter((x) => x.due > 0), (x) => x.due) })).filter((x) => x.d > 0).map((x, i) => h`${!i && h`<h2>Due to vendors</h2>`}<div class="card list">${item(x.s.name, rs(x.d), 'See vendors', '', '', 'payments', { id: x.s.id }, 'wallet')}</div>`)}</main>${nav()}`; },
+    ${D.sites.filter((s) => !site || s.id === site).map((s) => ({ s, d: sum(dues(s.id).filter((x) => x.due > 0), (x) => x.due) })).filter((x) => x.d > 0).map((x, i) => h`${!i && h`<h2>Due to vendors</h2>`}<div class="card list">${item(x.s.name, rs(x.d), 'See vendors', '', '', 'payments', { id: x.s.id }, 'wallet')}</div>`)}${(all > 0 || D.sites.length > 0) && pdf}</main>${nav()}`; },
+  vendor: () => { if (!owner()) return gone(); const v = by('vendors', R.id); if (!v) return gone(); const site = R.site && R.site !== 'all' ? R.site : null, x = vendorRows(site).find((y) => y.v.id === v.id) || { p: [], n: 0, paid: 0, due: 0 }, six = months(x.p.map((p) => ({ date: p.date, n: amt(p) })), 6), max = Math.max(1, ...six.map((m) => m.n)), wait = D.purchases.filter((p) => p.vendor === v.id && p.status === 'waiting' && (!site || p.site === site)).length;
+    return h`${top(v.name, site ? nm('sites', site) : 'All sites')}<main>${D.sites.length > 1 && chips('site', [['all', 'All sites'], ...D.sites.map((s) => [s.id, s.name])])}
+    <section class="hero"><p class="mut">Bought</p><p class="big">${rs(x.n)}</p><div class="pr"><span><span class="mut">Paid</span><br><b class="mid">${rs(x.paid)}</b></span><span><span class="mut">${x.due < 0 ? 'Paid in advance' : 'Due'}</span><br><b class="mid">${rs(Math.abs(x.due))}</b></span></div></section>
+    ${wait > 0 && h`<p class="mut">${count(wait, 'purchase')} waiting for approval, not counted here.</p>`}
+    ${x.p.length > 0 && h`<h2>Materials</h2><div class="card list">${groupBy(x.p, 'material').map((g) => h`<div class="it"><span class="row"><b>${nm('materials', g.k)}</b><b>${rs(g.n)}</b></span><span class="row mut"><span>${qtyOf(g.q, g.k)}</span><span>Average ${rs(g.n / (g.q || 1))}</span></span></div>`)}</div>
+    ${!site && D.sites.length > 1 && h`<h2>Sites</h2><div class="card list">${groupBy(x.p, 'site').map((g) => h`<div class="it"><span class="row"><b>${nm('sites', g.k)}</b><b>${rs(g.n)}</b></span><span class="mut">${count(g.l.length, 'purchase')}</span></div>`)}</div>`}
+    <div class="card"><h2 style="margin-bottom:14px">Purchases by month</h2><div class="cols">${six.map((m) => h`<div><b>${m.n ? short(m.n) : ''}</b><i style="height:${Math.round(m.n / max * 72)}%"></i>${m.t}</div>`)}</div></div>
+    <h2>Purchases</h2><div class="card list">${newest(x.p).map((p) => item(nm('materials', p.material), rs(amt(p)), `${dt(p.date)}${site ? '' : ', ' + nm('sites', p.site)}`, qtyOf(p.qty, p.material), '', 'purchase', { id: p.id }))}</div>`}
+    ${goBtn(h`${ic('paper')}Export to PDF`, 'report', { kind: 'vendor', id: v.id, site }, 's')}</main>`; },
+  report: () => { if (!owner()) return gone(); const site = reportSite();
+    return h`${top('PDF report', reportName())}<main><div id="doc"></div>${navigator.canShare && act('Share', 'shareReport')}${!window.claude && act('Save to phone', 'saveReport', '', 's')}${LIVE && (site ? h`<button class="b s" data-a="driveReport" ${DOC?.sent ? 'disabled' : ''}>${DOC?.sent ? 'Added to Owner documents' : 'Save to Google Drive'}</button>` : h`<p class="mut">To save a report in Google Drive, choose one site in Insights first.</p>`)}</main>`; },
   site: () => {
     const s = by('sites', R.id); if (!s) return gone();
     const t = totals(s.id), m = by('site_money', s.id) || {}, due = dues(s.id).filter((x) => x.due > 0), cs = at('contracts', s.id), ds = todo(s.id), late = ds.filter((x) => gap(x.due) < 0).length, over = num(m.budget) && t.spent > num(m.budget);
@@ -340,7 +383,7 @@ const V = {
   purchase: () => { const p = by('purchases', R.id); if (!p) return gone(); const c = by('contracts', p.contract), mine = p.created_by === ME.id, who = by('profiles', p.created_by);
     return h`${top(nm('materials', p.material), nm('sites', p.site))}<main><section class="hero"><p class="mut">${nm('vendors', p.vendor)}</p><p class="big">${rs(amt(p))}</p><p style="margin-top:8px"><span class="pill ${p.status}">${STAT[p.status][0]}</span>${p.owner_note && h` ${p.owner_note}`}</p></section>
     <div class="card"><dl><dt>Quantity</dt><dd>${qu(p.qty, p.material)}</dd><dt>Rate</dt><dd>${rs(p.rate)} per ${by('materials', p.material)?.unit}</dd><dt>Vendor</dt><dd>${nm('vendors', p.vendor)}</dd><dt>Rate from</dt><dd>${c ? h`Contract at ${rs(c.rate)}${num(c.rate) !== num(p.rate) && h` <b class="warn">(${rs(Math.abs(p.rate - c.rate))} ${num(p.rate) > num(c.rate) ? 'more' : 'less'})</b>`}` : 'New entry, no contract'}</dd><dt>Date</dt><dd>${dt(p.date)}</dd><dt>Added by</dt><dd>${mine ? 'You' : who?.name || 'Site engineer'}</dd>${p.note && h`<dt>Note</dt><dd>${p.note}</dd>`}</dl></div>
-    ${p.photo ? h`<img class="photo" data-photo="${p.photo}" alt="Photo of the bill">` : h`<p class="mut">No bill photo.</p>`}
+    ${!p.photo ? h`<p class="mut">No bill photo.</p>` : by('files', p.photo)?.type === 'application/pdf' ? goBtn(h`${ic('paper')}Open bill PDF`, 'file', { id: p.photo }, 's') : by('files', p.photo) ? h`<button class="pb" data-a="go" data-to="file" data-p="${JSON.stringify({ id: p.photo })}" aria-label="View the bill larger"><img class="photo" data-photo="${p.photo}" alt="Photo of the bill"></button>` : h`<img class="photo" data-photo="${p.photo}" alt="Photo of the bill">`}
     ${(owner() || mine && p.status !== 'approved') && goBtn('Edit purchase', 'form', { f: 'purchase', id: p.id, site: p.site }, 's')}</main>
     ${owner() && p.status === 'waiting' && foot(h`<div class="two">${act('Send back', 'askReturn', p.id, 's')}${act('Approve', 'approve', p.id, 'g')}</div>`)}`; },
   contracts: () => { const l = at('contracts', R.id); return h`${top('Material contracts', nm('sites', R.id))}<main>${l.map((c) => { const u = used(c), left = c.qty - u; return h`<button class="card it" style="padding:14px 16px" data-a="go" data-to="form" data-p="${JSON.stringify({ f: 'contract', id: c.id, site: c.site })}" ${owner() ? '' : 'disabled'}><span class="row"><b>${nm('materials', c.material)}</b><b>${rs(c.rate)} per ${by('materials', c.material)?.unit}</b></span><span class="mut">${nm('vendors', c.vendor)}${c.until && `, until ${dt(c.until)}`}</span>${bar(u / c.qty * 100, left < 0)}<span class="row"><span>${qt(u)} of ${qu(c.qty, c.material)}</span><b class="${left < 0 ? 'warn' : ''}">${left < 0 ? qt(-left) + ' over' : qt(left) + ' left'}</b></span></button>`; })}${!l.length && h`<p class="card mut">No contracts for this site yet.</p>`}</main>${owner() && foot(goBtn('Add material contract', 'form', { f: 'contract', site: R.id }))}`; },
@@ -389,11 +432,11 @@ const FORMS = {
       ${v.src === 'new' && l && h`<p class="hint">Last rate: ${rs(l.rate)} from ${nm('vendors', l.vendor)}, ${dt(l.date)}</p>`}
       ${v.src === 'new' && owner() && h`<label class="ck"><input type="checkbox" id="i-mk" data-k="mk" ${v.mk ? 'checked' : ''}>Save this rate as a contract too</label>${v.mk && inp(`Agreed total quantity (${plural(unit(v), 2)})`, 'cqty', 'num')}`}
       ${inp('Purchase date', 'date', 'date')}
-      <div class="f"><label for="i-file">Bill photo</label><input id="i-file" type="file" accept="image/*">${(F.blob || v.photo) && h`<span class="hint">Photo added. Choose another to replace it.</span>`}</div>
+      <div class="f"><label for="i-file">Bill photo or PDF</label><input id="i-file" type="file" accept="image/*,application/pdf">${F.prep ? h`<div class="ind"><i></i></div><span class="hint">Preparing the bill</span>` : (F.blob || v.photo) && h`<span class="hint">${F.blob?.type === 'application/pdf' ? 'PDF' : 'Photo'} added. Choose another to replace it.</span>`}</div>
       ${inp('Note (optional)', 'note')}`}`}`; },
     check: (v) => need(v, { material: 'Choose a material.' }) || (v.src === 'contract' && !v.contract ? 'Choose a contract, or use New entry.' : null) || need(v, { vendor: 'Choose a vendor.', date: 'Choose the purchase date.' }) || pos(v, 'qty', 'Type a quantity above 0.') || pos(v, 'rate', 'Type a rate above 0.') || (v.src === 'new' && v.mk ? pos(v, 'cqty', 'Type the agreed total quantity.') : null),
     save: async (v) => {
-      if (F.blob) { v.photo = await Store.addFile(v.site, 'Material bills', F.blob, `${v.date} ${nm('materials', v.material)} ${nm('vendors', v.vendor)}.jpg`); F.blob = null; }
+      if (F.blob) { v.photo = await Store.addFile(v.site, 'Material bills', F.blob, `${v.date} ${nm('materials', v.material)} ${nm('vendors', v.vendor)}${F.blob.type === 'application/pdf' ? '.pdf' : '.jpg'}`); F.blob = null; }
       let contract = v.src === 'contract' ? v.contract : null;
       if (v.src === 'new' && v.mk && owner()) { v.newC ||= uid(); await Store.put('contracts', { id: v.newC, site: v.site, material: v.material, vendor: v.vendor, qty: num(v.cqty), rate: num(v.rate), start: v.date, until: null, terms: '' }); contract = v.newC; }
       await Store.put('purchases', { ...text(only(v, ['id', 'site', 'material', 'vendor', 'date', 'note', 'photo', 'status', 'owner_note', 'created_by']), ['note', 'owner_note']), contract, qty: num(v.qty), rate: num(v.rate), status: owner() ? v.status : 'waiting' });
@@ -447,15 +490,114 @@ function openForm() {
   F = { f: R.f, old: !!old, v, err: '' };
   if (R.f === 'purchase' && !old && v.material) { const c = by('contracts', v.contract) || offers(v)[0]; if (c) useContract(v, c); }
 }
-async function shrink(file) {
-  const url = URL.createObjectURL(file);
+// Reads the file into the app at once: phones can take away access to a picked file later.
+async function prepare(file) {
+  let data; try { data = await file.arrayBuffer(); } catch { throw new Error('This phone could not read the file. Download it to the phone first, then add it.'); }
+  const n = new Uint8Array(data), at0 = String.fromCharCode(...n.slice(0, 1024)), sig = (...b) => b.every((x, i) => n[i] === x);
+  if (at0.includes('%PDF-')) { if (n.length > 10485760) throw new Error('This PDF is larger than 10 MB. Make it smaller first.'); return new Blob([data], { type: 'application/pdf' }); }
+  const type = sig(255, 216) ? 'image/jpeg' : sig(137, 80, 78, 71) ? 'image/png' : at0.slice(8, 12) === 'WEBP' ? 'image/webp' : '', src = new Blob([data], { type: type || file.type });
+  const draw = async (im, w, k) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w[0] * k)); c.height = Math.max(1, Math.round(w[1] * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.7)); c.width = c.height = 0; if (!b || b.size < 200) throw 0; return b; };
+  const url = URL.createObjectURL(src);
   try {
-    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That file is not a photo this phone can read.')); i.src = url; });
-    const k = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-    return await new Promise((ok, no) => c.toBlob((b) => b ? ok(b) : no(new Error('The photo could not be prepared.')), 'image/jpeg', 0.65));
+    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; }), w = [im.naturalWidth, im.naturalHeight];
+    return await draw(im, w, Math.min(1, 1600 / Math.max(...w)));
+  } catch {
+    try { const im = await createImageBitmap(src, { resizeWidth: 1600, resizeQuality: 'medium' }); return await draw(im, [im.width, im.height], 1); } catch {}
+    if (type && n.length <= 10485760) return src; // keep the original if this phone cannot shrink it
+    throw new Error(type ? 'This photo is too large for this phone.' : 'This is not a photo or PDF that this phone can read. Save it as JPG or PDF first.');
   } finally { URL.revokeObjectURL(url); }
+}
+
+/* ---------- viewer: photos and PDFs open inside the app ---------- */
+let DOC = null, PREP = null;
+async function pdfLib() { const m = await import('./pdf.js'); m.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.js', document.baseURI).href; return m; }
+function viewer(x) {
+  const box = document.createElement('div'); box.className = 'vw';
+  box.innerHTML = '<div class="vp" tabindex="0" aria-label="Document"><div class="ld"><span class="spin"></span><p></p></div></div><div class="vb" hidden><button type="button" aria-label="Zoom out">\u2212</button><span>100%</span><button type="button" aria-label="Zoom in">+</button><button type="button" class="fu">Full screen</button></div>';
+  const [vp, vb] = box.children, [minus, pct, plus, full] = vb.children; let z = 1, paint = () => {}, doc = null, url = null, dead = false;
+  const say = (t) => { vp.querySelector('.ld p').textContent = t; }, fail = (t) => { vp.innerHTML = ''; const e = document.createElement('p'); e.className = 'err'; e.textContent = t; vp.append(e); };
+  const zoom = (n) => { const mid = (vp.scrollTop + vp.clientHeight / 2) / Math.max(1, vp.scrollHeight), was = z; z = Math.min(4, Math.max(1, n)); if (z === was) return; pct.textContent = Math.round(z * 100) + '%'; paint(); vp.scrollTop = mid * vp.scrollHeight - vp.clientHeight / 2; };
+  minus.onclick = () => zoom(z / 1.4); plus.onclick = () => zoom(z * 1.4);
+  full.onclick = () => { const on = box.classList.toggle('max'); full.textContent = on ? 'Close' : 'Full screen'; document.body.style.overflow = on ? 'hidden' : ''; paint(); };
+  (async () => {
+    say('Opening');
+    try {
+      if (x.make) say('Making the PDF'); else if (!await Store.has(x.id)) { if (LIVE && !navigator.onLine) throw new Error('This file is in Google Drive. Connect to the internet to open it the first time.'); say('Getting the file from Google Drive. This can take a few seconds.'); }
+      const b = await (x.make ? (x.blob ||= x.make()) : Store.file(x.id)); if (dead) return;
+      if (b.type !== 'application/pdf') {
+        const im = new Image(); url = URL.createObjectURL(b); im.alt = x.name; im.src = url; await im.decode().catch(() => { if (!im.naturalWidth) throw new Error('This photo cannot be shown on this phone.'); });
+        vp.innerHTML = ''; vp.append(im); vp.classList.add('im'); im.ondblclick = () => zoom(z > 1 ? 1 : 2.4); paint = () => { im.style.width = z * 100 + '%'; }; paint();
+      } else {
+        const lib = await pdfLib(); doc = await lib.getDocument({ data: await b.arrayBuffer(), isEvalSupported: false }).promise; if (dead) return doc.destroy();
+        vp.innerHTML = ''; const first = (await doc.getPage(1)).getViewport({ scale: 1 }), pages = [];
+        const eye = new IntersectionObserver((l) => l.forEach((e) => { const p = pages[e.target.dataset.n - 1]; p.on = e.isIntersecting; if (p.on) draw(p); else if (p.cv) { p.cv.remove(); p.cv = null; p.w = 0; } }), { root: vp, rootMargin: '600px 0px' });
+        for (let n = 1; n <= doc.numPages; n++) { const d = document.createElement('div'); d.className = 'pg'; d.dataset.n = n; d.style.aspectRatio = first.width + '/' + first.height; d.setAttribute('role', 'img'); d.setAttribute('aria-label', `Page ${n} of ${doc.numPages}`); vp.append(d); pages.push({ n, d }); }
+        const draw = async (p) => { const w = p.d.clientWidth; if (!w || p.w === w || p.busy) return; p.busy = true; p.w = w;
+          try { const pg = await doc.getPage(p.n), v1 = pg.getViewport({ scale: 1 }); p.d.style.aspectRatio = v1.width + '/' + v1.height; let k = w / v1.width * Math.min(window.devicePixelRatio || 1, 2.5); k = Math.min(k, Math.sqrt(12e6 / (v1.width * v1.height))); const v = pg.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.floor(v.width); c.height = Math.floor(v.height); await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; p.d.replaceChildren(c); p.cv = c; } catch (e) { p.w = 0; if (!dead) p.d.textContent = 'This page could not be shown.'; }
+          p.busy = false; if (p.on && p.d.clientWidth !== p.w && p.w) draw(p); };
+        pages.forEach((p) => eye.observe(p.d)); paint = () => { for (const p of pages) p.d.style.width = z * 100 + '%'; for (const p of pages) if (p.on) draw(p); }; paint();
+        const tag = document.createElement('p'); tag.className = 'mut'; tag.textContent = doc.numPages === 1 ? '1 page' : doc.numPages + ' pages'; vb.prepend(tag);
+      }
+      vb.hidden = false;
+    } catch (e) { fail(e?.name === 'PasswordException' ? 'This PDF has a password. Open it from Google Drive.' : /InvalidPDF|FormatError/.test(e?.name) ? 'This PDF is damaged and cannot be opened.' : explain(e)); }
+  })();
+  return { id: x.id, x, box, close: () => { dead = true; if (url) URL.revokeObjectURL(url); doc?.destroy(); } };
+}
+
+/* ---------- PDF reports, made on the phone so they work offline ---------- */
+const reportSite = () => R.site && R.site !== 'all' ? R.site : D.sites.length === 1 ? D.sites[0].id : null;
+const reportName = () => `${R.kind === 'vendor' ? nm('vendors', R.id) : R.kind === 'vendors' ? 'Vendor purchases' : 'Site spending'}${R.site ? ' ' + nm('sites', R.site) : ''} ${day(0)}`.replace(/[\\/:*?"<>|]/g, ' ');
+function reportParts() {
+  const site = R.site || null, P = [], where = site ? nm('sites', site) : 'All sites', stats = (l) => P.push({ stats: l }), table = (title, cols, rows, total) => rows.length && P.push({ title, cols, rows, total }), pay = (l) => sum(l, (x) => num(x.amount));
+  const buys = (l, first) => table('Purchases', [['Date', 17], [first === 'vendor' ? 'Vendor' : 'Site', 25], ['Material', 24], ['Quantity', 16, 1], ['Rate', 14, 1], ['Amount', 18, 1]], newest(l).map((p) => [dt(p.date), first === 'vendor' ? nm('vendors', p.vendor) : nm('sites', p.site), nm('materials', p.material), qtyOf(p.qty, p.material), rs(p.rate), rs(amt(p))]), ['Total', '', '', '', '', rs(sum(l, amt))]);
+  if (R.kind === 'vendor') {
+    const x = vendorRows(site).find((y) => y.v.id === R.id) || { p: [], n: 0, paid: 0, due: 0 }, pays = D.payments.filter((q) => q.vendor === R.id && (!site || q.site === site));
+    stats([['Bought', rs(x.n)], ['Paid', rs(x.paid)], [x.due < 0 ? 'Paid in advance' : 'Due', rs(Math.abs(x.due))]]);
+    table('Materials', [['Material', 40], ['Quantity', 24, 1], ['Average rate', 22, 1], ['Amount', 24, 1]], groupBy(x.p, 'material').map((g) => [nm('materials', g.k), qtyOf(g.q, g.k), rs(g.n / (g.q || 1)), rs(g.n)]), ['Total', '', '', rs(x.n)]);
+    if (!site) table('Sites', [['Site', 60], ['Purchases', 20, 1], ['Amount', 24, 1]], groupBy(x.p, 'site').map((g) => [nm('sites', g.k), g.l.length, rs(g.n)]), ['Total', x.p.length, rs(x.n)]);
+    buys(x.p, 'site');
+    table('Payments', [['Date', 20], ['Site', 34], ['Paid by', 24], ['Reference', 24], ['Amount', 20, 1]], newest(pays).map((q) => [dt(q.date), nm('sites', q.site), q.mode, q.ref, rs(q.amount)]), ['Total', '', '', '', rs(pay(pays))]);
+    return { title: nm('vendors', R.id), sub: 'Vendor report, ' + where, P };
+  }
+  const vs = vendorRows(site), vt = () => table('Vendors', [['Vendor', 38], ['Purchases', 16, 1], ['Bought', 22, 1], ['Paid', 22, 1], ['Due', 22, 1]], vs.map((x) => [x.v.name, x.p.length, rs(x.n), rs(x.paid), x.due < 0 ? rs(-x.due) + ' advance' : rs(x.due)]), ['Total', sum(vs, (x) => x.p.length), rs(sum(vs, (x) => x.n)), rs(sum(vs, (x) => x.paid)), rs(sum(vs, (x) => Math.max(0, x.due)))]);
+  if (R.kind === 'vendors') {
+    stats([['Bought', rs(sum(vs, (x) => x.n))], ['Paid', rs(sum(vs, (x) => x.paid))], ['Due', rs(sum(vs, (x) => Math.max(0, x.due)))]]); vt();
+    for (const x of vs) table(x.v.name, [['Material', 40], ['Quantity', 24, 1], ['Average rate', 22, 1], ['Amount', 24, 1]], groupBy(x.p, 'material').map((g) => [nm('materials', g.k), qtyOf(g.q, g.k), rs(g.n / (g.q || 1)), rs(g.n)]), ['Total', '', '', rs(x.n)]);
+    return { title: 'Vendor purchases', sub: where, P };
+  }
+  const ss = D.sites.filter((s) => !site || s.id === site).map((s) => ({ s, t: totals(s.id), b: num(by('site_money', s.id)?.budget) })), S1 = (f) => rs(sum(ss, f)), g = {}, sp = spends(site); for (const x of sp) g[x.k] = (g[x.k] || 0) + x.n; const all = sum(sp, (x) => x.n);
+  stats([['Spent', S1((x) => x.t.spent)], ['Collected', S1((x) => x.t.got)], ['Paid out', S1((x) => x.t.paid)], ['Balance in hand', S1((x) => x.t.hand)]]);
+  table('Sites', [['Site', 32], ['Budget', 20, 1], ['Spent', 20, 1], ['Budget used', 18, 1], ['Collected', 20, 1], ['In hand', 20, 1]], ss.map((x) => [x.s.name, x.b ? rs(x.b) : 'Not set', rs(x.t.spent), x.b ? Math.round(x.t.spent / x.b * 100) + '%' : '', rs(x.t.got), rs(x.t.hand)]), ss.length > 1 && ['Total', S1((x) => x.b), S1((x) => x.t.spent), '', S1((x) => x.t.got), S1((x) => x.t.hand)]);
+  table('Where the money goes', [['Spent on', 60], ['Share', 18, 1], ['Amount', 26, 1]], Object.entries(g).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, Math.round(n / all * 100) + '%', rs(n)]), ['Total', '', rs(all)]);
+  vt(); if (site) buys(good(site), 'vendor');
+  return { title: 'Site spending', sub: where, P };
+}
+/* Pages are drawn as pictures, so the rupee sign and Tamil names always print correctly. */
+async function makeReport() {
+  const { title, sub, P } = reportParts(), W = 1240, H = 1754, M = 76, K = 1.3, cv = document.createElement('canvas'); cv.width = W * K; cv.height = H * K; const c = cv.getContext('2d');
+  const F = (w, z, f = 'Roboto') => `${w} ${z}px Rupee, ${f}, sans-serif`, logo = new Image(); logo.src = 'logo.webp';
+  await Promise.all([logo.decode().catch(() => {}), ...[F(400, 22), F(600, 22), F(700, 40, 'Outfit')].map((f) => document.fonts.load(f, '₹1a').catch(() => {}))]);
+  const pages = [[]]; let y = M; const put = (f) => pages.at(-1).push(f), next = () => { pages.push([]); y = M; }, room = (h1) => { if (y + h1 > H - 100) { next(); return true; } };
+  const say = (t, x, yy, font, col, al = 'left') => put(() => { c.font = font; c.fillStyle = col; c.textAlign = al; c.fillText(t, x, yy); });
+  const wrap = (t, w, font) => { c.font = font; const out = []; let line = ''; for (let word of String(t ?? '').split(/\s+/)) { while (c.measureText(word).width > w && word.length > 1) { let n = word.length - 1; while (n > 1 && c.measureText(word.slice(0, n)).width > w) n--; if (line) { out.push(line); line = ''; } out.push(word.slice(0, n)); word = word.slice(n); } const j = line ? line + ' ' + word : word; if (c.measureText(j).width > w) { out.push(line); line = word; } else line = j; } out.push(line); return out; };
+  if (logo.naturalWidth) put(() => c.drawImage(logo, W - M - 240, y0, 240, 240 * logo.naturalHeight / logo.naturalWidth)); const y0 = M;
+  for (const l of wrap(title, W - 2 * M - 280, F(700, 42, 'Outfit'))) { say(l, M, y + 38, F(700, 42, 'Outfit'), '#00183D'); y += 50; }
+  for (const l of [...wrap(sub, W - 2 * M - 280, F(400, 24)), dt(day(0)) + '. Approved purchases only.']) { say(l, M, y + 26, F(400, 24), '#52617A'); y += 34; }
+  y = Math.max(y + 26, M + 140);
+  for (const b of P) {
+    if (b.stats) { const n = b.stats.length, w = (W - 2 * M - 16 * (n - 1)) / n, t = y; b.stats.forEach(([k, v], i) => { const x = M + i * (w + 16); put(() => { c.fillStyle = i ? '#EEF3FA' : '#00183D'; c.beginPath(); c.roundRect ? c.roundRect(x, t, w, 118, 16) : c.rect(x, t, w, 118); c.fill(); }); say(k, x + 22, t + 42, F(400, 22), i ? '#52617A' : '#C6D3E8'); let z = 34; for (c.font = F(700, z, 'Outfit'); c.measureText(v).width > w - 40 && z > 16; c.font = F(700, z, 'Outfit')) z--; say(v, x + 22, t + 88, F(700, z, 'Outfit'), i ? '#00183D' : '#fff'); }); y += 118 + 44; continue; }
+    const tw = sum(b.cols, (x) => x[1]), cw = b.cols.map((x) => x[1] / tw * (W - 2 * M)), cx = cw.map((_, i) => M + sum(cw.slice(0, i), (x) => x));
+    const line = (cells, font, col, bg) => { const ls = cells.map((t, i) => wrap(t, cw[i] - 24, font)), hh = Math.max(...ls.map((l) => l.length)) * 29 + 20; return { hh, go: () => { const t = y; put(() => { if (bg) { c.fillStyle = bg; c.fillRect(M, t, W - 2 * M, hh); } else { c.fillStyle = '#DCE4EF'; c.fillRect(M, t + hh - 1, W - 2 * M, 1.5); } }); ls.forEach((l, i) => l.forEach((q, j) => say(q, b.cols[i][2] ? cx[i] + cw[i] - 12 : cx[i] + 12, t + 32 + j * 29, font, col, b.cols[i][2] ? 'right' : 'left'))); y += hh; } }; };
+    const head = () => line(b.cols.map((x) => x[0]), F(600, 21), '#fff', '#0047AB').go(); room(190); say(b.title, M, y + 26, F(700, 28, 'Outfit'), '#00183D'); y += 44; head();
+    for (const r of b.rows) { const l = line(r, F(400, 22), '#1B2B45'); if (room(l.hh)) head(); l.go(); }
+    if (b.total) { const l = line(b.total, F(600, 22), '#00183D', '#E3ECF8'); if (room(l.hh)) head(); l.go(); } y += 46;
+  }
+  const jpg = []; for (let i = 0; i < pages.length; i++) { c.setTransform(K, 0, 0, K, 0, 0); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); for (const f of pages[i]) f(); c.font = F(400, 19); c.fillStyle = '#52617A'; c.textAlign = 'left'; c.fillText('LPK Construction, Coimbatore', M, H - 48); c.textAlign = 'right'; c.fillText(`Page ${i + 1} of ${pages.length}`, W - M, H - 48); jpg.push(new Uint8Array(await (await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.8))).arrayBuffer())); }
+  const parts = [], at0 = []; let len = 0; const add = (x) => { const b = typeof x === 'string' ? new TextEncoder().encode(x) : x; parts.push(b); len += b.length; }, obj = (n, ...x) => { at0[n] = len; add(n + ' 0 obj\n'); x.forEach(add); add('\nendobj\n'); };
+  add('%PDF-1.4\n'); obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${jpg.length}/Kids[${jpg.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}]>>`);
+  jpg.forEach((d, i) => { const n = 3 + i * 3, q = 'q 595 0 0 842 0 0 cm /I Do Q'; obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`); obj(n + 1, `<</Type/XObject/Subtype/Image/Width ${cv.width}/Height ${cv.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${d.length}>>stream\n`, d, '\nendstream'); obj(n + 2, `<</Length ${q.length}>>stream\n${q}\nendstream`); });
+  const x0 = len; add(`xref\n0 ${at0.length}\n0000000000 65535 f \n${at0.slice(1).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size ${at0.length}/Root 1 0 R>>\nstartxref\n${x0}\n%%EOF`);
+  cv.width = cv.height = 0; return new Blob(parts, { type: 'application/pdf' });
 }
 
 /* ---------- bottom sheets ---------- */
@@ -477,8 +619,10 @@ function render() {
   $('#sheet').innerHTML = S ? out(sheetView()) : '';
   document.body.style.overflow = S ? 'hidden' : '';
   scrollTo(0, y);
-  const show = async (q, get) => { for (const i of document.querySelectorAll(q)) try { const b = await get(i.dataset.photo || i.dataset.thumb || i.dataset.pdf); if (!b) { i.replaceWith(Object.assign(document.createElement('span'), { className: 'ph', textContent: 'Open' })); continue; } const u = typeof b === 'string' ? b : URL.createObjectURL(b); if (i.dataset.pdf) { i.href = u; i.textContent = 'Open PDF'; } else { i.src = u; if (u !== b) i.onload = () => URL.revokeObjectURL(u); } } catch (e) { i.replaceWith(explain(e)); } };
-  show('[data-photo],[data-pdf]', (id) => id.startsWith('data:') ? id : Store.file(id)); show('[data-thumb]', Store.has);
+  if (R.n !== 'file' && R.n !== 'report' && DOC) { DOC.close(); DOC = null; }
+  if ($('#doc')) { const x = R.n === 'report' ? { id: 'report ' + JSON.stringify(R), name: reportName(), make: makeReport } : by('files', R.id); if (DOC?.id !== x.id) { DOC?.close(); DOC = viewer(x); } if (DOC.box.classList.contains('max')) document.body.style.overflow = 'hidden'; const v = DOC.box.firstChild, t = v.scrollTop; $('#doc').replaceWith(DOC.box); v.scrollTop = t; }
+  const show = async (q, get) => { for (const i of document.querySelectorAll(q)) try { const b = await get(i.dataset.photo || i.dataset.thumb); if (!b) { i.replaceWith(Object.assign(document.createElement('span'), { className: 'ph', textContent: 'Open' })); continue; } const u = typeof b === 'string' ? b : URL.createObjectURL(b); i.src = u; if (u !== b) i.onload = () => { i.classList.add('ok'); URL.revokeObjectURL(u); }; } catch (e) { i.replaceWith(explain(e)); } };
+  show('[data-photo]', (id) => id.startsWith('data:') ? id : Store.file(id)); show('[data-thumb]', Store.has);
 }
 const run = async (job, onErr) => {
   if (busy) return; busy = true; render();
@@ -499,15 +643,20 @@ const A = {
   src: (e) => { const v = F.v; v.src = e.dataset.id; if (v.src === 'new') v.contract = null; else { const o = offers(v); v.contract = null; if (o.length === 1) useContract(v, o[0]); } render(); },
   contract: (e) => { useContract(F.v, by('contracts', e.dataset.id)); render(); },
   kind: (e) => { F.v.kind = e.dataset.id; render(); },
-  save: async () => { const X = FORMS[F.f], v = F.v, m = X.check(v); F.err = m || ''; if (m) { render(); return scrollTo(0, 0); }
+  save: async () => { const X = FORMS[F.f], v = F.v, m = F.prep ? 'Wait a moment, the bill is still being prepared.' : X.check(v); F.err = m || ''; if (m) { render(); return scrollTo(0, 0); }
     if (await run(() => X.save(v), (t) => { F.err = t; scrollTo(0, 0); })) { if (X.after && !F.old) X.after(v); else back(); if (X.name !== 'purchase') toast('Saved'); } },
   askDelete: () => { S = { title: 'Delete this entry?', text: 'This cannot be undone.', ok: 'delete', yes: 'Delete', danger: true }; render(); },
   delete: async () => { const X = FORMS[F.f], id = F.v.id, t = F.f; if (await run(() => Store.del(X.table, id), sheetErr)) { S = null; if (history.state?.d > 1 && ['purchase', 'payment', 'site'].includes(t)) history.go(-2); else back(); toast('Deleted'); } },
+  retry: async (e) => { if (!navigator.onLine) return toast('No internet. The file is safe on this phone.'); await setFile(e.dataset.id, { _err: undefined }); render(); sync(true); },
+  saveReport: async () => { try { const u = URL.createObjectURL(await DOC.x.blob), a = document.createElement('a'); a.href = u; a.download = reportName() + '.pdf'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 30000); } catch (q) { toast(explain(q)); } },
+  shareReport: async () => { try { const f = new File([await DOC.x.blob], reportName() + '.pdf', { type: 'application/pdf' }); if (!navigator.canShare?.({ files: [f] })) return toast('This phone cannot share a PDF from here. Use Save to phone.'); await navigator.share({ files: [f] }); } catch (q) { if (q?.name !== 'AbortError') toast(explain(q)); } },
+  driveReport: async () => { const d = DOC; if (d.sent) return; d.sent = true; render(); try { await Store.addFile(reportSite(), PRIVATE, await d.x.blob, reportName() + '.pdf'); toast(navigator.onLine ? 'Sending to Google Drive' : 'Saved. It goes to Google Drive when internet is back'); } catch (q) { d.sent = false; toast(explain(q)); } render(); },
+  saveFile: async (e) => { const x = by('files', e.dataset.id); toast('Preparing the file'); try { const u = URL.createObjectURL(await Store.file(x.id)), a = document.createElement('a'); a.href = u; a.download = x.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 30000); } catch (q) { toast(explain(q)); } },
   askFile: (e) => { S = { title: 'Delete this file?', text: LIVE ? 'It also moves to the bin in Google Drive.' : 'This cannot be undone.', ok: 'deleteFile', yes: 'Delete', danger: true, id: e.dataset.id }; render(); },
   deleteFile: async () => { const id = S.id; if (await run(() => Store.del('files', id), sheetErr)) { S = null; back(); toast('Deleted'); } },
   askFolder: (e) => { S = { title: 'Add folder', ask: 'Folder name', ok: 'folder', yes: 'Open folder', text: 'The folder is kept once you add the first file.', id: e.dataset.id }; render(); $('#s-x').focus(); },
   folder: () => { const x = $('#s-x').value.trim().replace(/[\\/|]/g, ' ').slice(0, 60); if (!x) { S.err = 'Type a folder name.'; return render(); } const f = FOLDERS.concat(at('files', S.id).map((y) => y.folder)).find((y) => same(x, y)) || x; if (f === PRIVATE && !owner()) { S.err = 'That name is reserved for the owner.'; return render(); } go('folder', { id: S.id, folder: f }); },
-  sync: () => { sync(true); if (R.n === 'sync') render(); }, relogin: () => { R = { n: 'login' }; render(); },
+  sync: async () => { if (D.files.some((x) => x._err)) await commit({ ...ST, D: { ...D, files: D.files.map((x) => x._err ? { ...x, _err: undefined } : x) } }); sync(true); if (R.n === 'sync') render(); }, relogin: () => { R = { n: 'login' }; render(); },
   theirs: (e) => quick(() => commit({ ...ST, ISS: ST.ISS.filter((x) => x.k !== e.dataset.id) })),
   mine: (e) => quick(async () => { const x = ST.ISS.find((y) => y.k === e.dataset.id), m = x.mine, now = by(x.t, x.id), d = { ...D, [x.t]: D[x.t].filter((y) => y.id !== x.id) }; if (!m.del) d[x.t] = d[x.t].concat({ ...m.row, _rev: now?._rev || 0 }); await commit({ ...ST, D: d, ISS: ST.ISS.filter((y) => y.k !== x.k), OUT: { ...ST.OUT, [x.t + ':' + x.id]: { ...m, op: uid(), base: now?._rev || 0 } } }); later(); }),
   disconnect: async () => { await saveSession(null); await idb.del('kv', 'link'); tell('session'); LINK = ''; LIVE = false; ME = null; R = { n: 'login' }; render(); },
@@ -539,9 +688,12 @@ document.addEventListener('input', (ev) => { const e = ev.target;
   if ($('#total')) $('#total').textContent = FORMS[F.f].total(F.v);
   if ($('#live')) $('#live').textContent = live(F.v); });
 document.addEventListener('change', async (ev) => { const e = ev.target;
-  if (e.id === 'i-file' && e.files[0]) { const f = F; try { f.blob = await shrink(e.files[0]); f.err = ''; } catch (x) { f.err = x.message; scrollTo(0, 0); } if (F === f) render(); }
+  if (e.id === 'i-file' && e.files[0]) { const f = F, file = e.files[0]; f.prep = true; f.err = ''; render(); try { f.blob = await prepare(file); } catch (x) { f.err = x.message; scrollTo(0, 0); } f.prep = false; if (F === f) render(); }
   if (e.dataset.u) { const o = $('#' + e.dataset.u), own = e.value === 'other'; o.hidden = !own; if (o.dataset.k) { o.value = own ? '' : e.value; F.v[o.dataset.k] = o.value; } if (own) o.focus(); return; }
-  if (e.id === 'i-files' && e.files.length) { const l = [...e.files], { id, folder } = R, bad = []; await run(async () => { for (const f of l) { try { let b = f; if (f.type !== 'application/pdf') b = await shrink(f); else if (f.size > 10485760) throw 0; const n = f.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Photo'; await Store.addFile(id, folder, b, n + (b.type === 'application/pdf' ? '.pdf' : '.jpg')); } catch (x) { if (x?.name === 'QuotaExceededError') throw x; bad.push(f.name); } } }, toast); render(); toast(bad.length ? 'Not added: ' + bad.join(', ') + '. Use photos, or PDF files up to 10 MB.' : l.length === 1 ? 'File added' : l.length + ' files added'); } });
+  if (e.id === 'i-files' && e.files.length && !PREP) { const l = [...e.files], { id, folder } = R, bad = []; let ok = 0;
+    for (const [i, f] of l.entries()) { PREP = { i: i + 1, of: l.length }; if (R.n === 'folder') render(); await nap(30);
+      try { const b = await prepare(f), n = f.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Photo'; await Store.addFile(id, folder, b, n + (b.type === 'application/pdf' ? '.pdf' : b.type === 'image/png' ? '.png' : b.type === 'image/webp' ? '.webp' : '.jpg')); ok++; } catch (x) { bad.push([f.name, explain(x)]); if (x?.name === 'QuotaExceededError') break; } }
+    PREP = null; if (bad.length) S = { title: `${bad.length} not added`, text: bad.map(([n, m]) => `${n}: ${m}`).join(' '), ok: 'close', yes: 'OK' }; render(); if (ok) toast(ok === 1 ? 'File added' : ok + ' files added'); } });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S) A.close(); });
 document.addEventListener('submit', async (ev) => { ev.preventDefault(); if (busy) return; const id = ev.target.id, val = (q) => $(q)?.value || '';
   const fail = (m, keep = {}) => { busy = false; R = { ...R, err: m }; render(); for (const [q, v] of Object.entries(keep)) if ($(q)) $(q).value = v; };
@@ -573,8 +725,9 @@ async function boot(kept) {
     push(R, true); render(); if (LIVE) sync();
   } catch (e) { R = { n: 'fail', err: explain(e) }; render(); }
 }
-addEventListener('online', () => sync()); addEventListener('offline', paintSync);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && LIVE && ME && ST) sync(); });
+addEventListener('online', () => { pause = 15000; sync(); }); addEventListener('offline', paintSync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LIVE && ME && ST) { pause = 15000; sync(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && DOC?.box.classList.contains('max')) DOC.box.querySelector('.fu').click(); });
 window.claude?.hot?.snapshot?.(() => ({ R, F: F && { ...F, blob: null, v: { ...F.v, pass: undefined } } }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data);
 if (!window.claude && 'serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.storage?.persist?.().catch(() => {}); }
