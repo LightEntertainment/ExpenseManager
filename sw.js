@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so that it opens with no internet.
 // With internet, the newest version is used. If there is none, or it is very slow, the saved copy opens instead.
-const NAME = 'site-expenses', FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
+const NAME = 'site-expenses', FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'logo.webp', 'logo-mark.svg', 'fonts/outfit.woff2', 'fonts/roboto.woff2', 'fonts/rupee.woff2'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
