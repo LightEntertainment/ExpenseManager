@@ -101,12 +101,25 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
 <div id="app"><div class="lo"><img src="logo.webp" width="720" height="330" alt="LPK Construction: We Build Your Dream House"><p class="mut" style="margin-top:14px">Opening your sites</p></div></div>
 <div id="sheet"></div><div id="toast" role="status"></div>
 <script>
-// If the app itself cannot start, say so instead of staying on the opening screen.
-(function () { var t, stop = function () { if (window.APP_OK) return; var p = document.querySelector('#app .mut'); if (p) p.textContent = navigator.onLine ? 'The app needs an update. Please contact the admin.' : 'There is no internet connection. Connect once to open the app.'; };
-  addEventListener('error', function () { clearTimeout(t); t = setTimeout(stop, 300); }, true); t = setTimeout(stop, 20000); })();
+// If the app cannot start, or takes long, say so and offer a way out instead of staying on the opening screen.
+(function () {
+  var t, box = document.querySelector('#app .lo'), note = box.querySelector('.mut');
+  function home() { try { history.replaceState(null, ''); } catch (e) {} location.reload(); }
+  function leave() { // removes the login only: entries on this phone are kept
+    var done = false, end = function () { if (!done) { done = true; home(); } }; setTimeout(end, 1500);
+    try { localStorage.removeItem('site-expenses-v1-user'); var q = indexedDB.open('site-expenses', 1); q.onsuccess = function () { try { var x = q.result.transaction('kv', 'readwrite'); x.objectStore('kv').delete('session'); x.oncomplete = end; x.onerror = end; } catch (e) { end(); } }; q.onerror = end; } catch (e) { end(); }
+  }
+  function stuck() {
+    if (!document.contains(box)) return;
+    note.textContent = !navigator.onLine ? 'There is no internet connection.' : window.APP_OK ? 'This is taking longer than usual.' : 'The app needs an update. Please contact the admin.';
+    if (box.querySelector('button')) return;
+    [['Go to home screen', home, 'b'], ['Log out', leave, 'b s']].forEach(function (x) { var b = document.createElement('button'); b.type = 'button'; b.className = x[2]; b.style.marginTop = '12px'; b.textContent = x[0]; b.onclick = x[1]; box.append(b); });
+  }
+  addEventListener('error', function () { clearTimeout(t); t = setTimeout(stuck, 300); }, true); t = setTimeout(stuck, 6000);
+})();
 </script>
-<script src="config.js?v=11"></script>
+<script src="config.js?v=13"></script>
 <!-- Raise the number when app.js or config.js changes, so browsers do not reuse an old copy. -->
-<script src="app.js?v=11"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
