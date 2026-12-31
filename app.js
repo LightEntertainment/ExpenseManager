@@ -21,7 +21,18 @@ const sd = (s) => { if (!s) return ''; if (Math.abs(gap(s)) > 300) return dt(s);
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const sum = (l, f) => l.reduce((a, x) => a + f(x), 0);
-const UNITS = ['bag', 'kg', 'tonne', 'piece', 'load', 'cubic foot', 'square foot', 'litre', 'metre', 'box'];
+// [saved name, plural, label in the list]. Saved names of older entries must stay as they are.
+const UNIT_GROUPS = {
+  'Sand, jelly, earth': [['cubic foot', 'cubic feet', 'Cubic foot (cft)'], ['unit of 100 cft', 'units of 100 cft', 'Unit (100 cft)'], ['cubic metre', 'cubic metres', 'Cubic metre (m³)'], ['brass', 'brass', 'Brass (100 cft)'], ['load', 'loads', 'Load'], ['lorry load', 'lorry loads', 'Lorry or tipper load'], ['tractor load', 'tractor loads', 'Tractor load']],
+  'Weight': [['tonne', 'tonnes', 'Tonne'], ['kg', 'kg', 'Kilogram (kg)'], ['quintal', 'quintals', 'Quintal (100 kg)'], ['gram', 'grams', 'Gram']],
+  'Count': [['bag', 'bags', 'Bag'], ['piece', 'pieces', 'Piece (nos)'], ['thousand', 'thousand', 'Thousand (1,000 nos)'], ['box', 'boxes', 'Box'], ['bundle', 'bundles', 'Bundle'], ['roll', 'rolls', 'Roll'], ['coil', 'coils', 'Coil'], ['sheet', 'sheets', 'Sheet'], ['rod', 'rods', 'Rod'], ['pipe', 'pipes', 'Pipe or length'], ['set', 'sets', 'Set'], ['pair', 'pairs', 'Pair'], ['dozen', 'dozen', 'Dozen'], ['packet', 'packets', 'Packet']],
+  'Length': [['foot', 'feet', 'Foot'], ['running foot', 'running feet', 'Running foot (rft)'], ['metre', 'metres', 'Metre'], ['running metre', 'running metres', 'Running metre (rmt)'], ['inch', 'inches', 'Inch']],
+  'Area': [['square foot', 'square feet', 'Square foot (sq ft)'], ['square metre', 'square metres', 'Square metre (sq m)'], ['square yard', 'square yards', 'Square yard']],
+  'Paint, water, chemicals': [['litre', 'litres', 'Litre'], ['millilitre', 'millilitres', 'Millilitre (ml)'], ['can', 'cans', 'Can'], ['bucket', 'buckets', 'Bucket'], ['drum', 'drums', 'Drum'], ['tanker', 'tankers', 'Water tanker']],
+  'Work and hire': [['day', 'days', 'Day'], ['hour', 'hours', 'Hour'], ['trip', 'trips', 'Trip'], ['job', 'jobs', 'Full job']]
+};
+const UNITS = Object.values(UNIT_GROUPS).flat();
+const unitList = (v) => h`${Object.entries(UNIT_GROUPS).map(([g, l]) => h`<optgroup label="${g}">${l.map(([k, , t]) => h`<option value="${k}" ${v === k ? 'selected' : ''}>${t}</option>`)}</optgroup>`)}<option value="other" ${v && !UNITS.some(([k]) => k === v) ? 'selected' : ''}>Other: type my own</option>`;
 const MODES = ['UPI', 'Bank transfer', 'Cheque', 'Cash'];
 const TABLES = ['sites', 'site_money', 'materials', 'vendors', 'contracts', 'purchases', 'deliveries', 'funds', 'payments', 'files', 'profiles'];
 const FOLDERS = ['Material bills', 'Site plans', 'Site photos', 'Customer images', 'Other documents', 'Owner documents'];
@@ -200,7 +211,7 @@ const at = (t, site) => D[t].filter((x) => x.site === site);
 const newest = (l, k = 'date') => [...l].sort((a, b) => (b[k] || '').localeCompare(a[k] || ''));
 const amt = (p) => r2(num(p.qty) * num(p.rate));
 const owner = () => ME?.role === 'owner';
-const plural = (u, n) => num(n) === 1 || /^(kg)$/.test(u) ? u : u === 'cubic foot' ? 'cubic feet' : u === 'square foot' ? 'square feet' : u === 'box' ? 'boxes' : u + 's';
+const plural = (u, n) => num(n) === 1 ? u : (UNITS.find(([k]) => k === u) || [0, u])[1];
 const qu = (q, mat) => qt(q) + ' ' + plural(by('materials', mat)?.unit || 'unit', q);
 const used = (c, skip) => sum(D.purchases.filter((p) => p.contract === c.id && p.id !== skip && p.status !== 'returned'), (p) => num(p.qty));
 const good = (site) => at('purchases', site).filter((p) => p.status === 'approved');
@@ -414,8 +425,8 @@ const FORMS = {
     body: (v) => h`${inp('Name', 'name')}${F.old ? h`<p>Username: <b>${v.username}</b></p>` : inp('Username', 'username', 'text', { hint: 'Letters and numbers, no spaces.' })}<div class="f"><label for="i-role">Access</label><select id="i-role" data-k="role">${Object.entries(ROLES).filter(([k]) => F.old || k !== 'off').map(([k, t]) => h`<option value="${k}" ${v.role === k ? 'selected' : ''}>${t}</option>`)}</select></div>${v.id !== ME.id && inp(F.old ? 'New starting password (only to reset it)' : 'Starting password, at least 8 characters', 'pass', 'text', { hint: 'They must choose their own at first login.' })}<p class="hint">Changing the team needs internet.</p>`,
     check: (v) => need(v, { name: 'Type a name.', username: 'Type a username.' }) || ((!F.old || v.pass) && String(v.pass || '').length < 8 ? 'Use at least 8 characters for the starting password.' : null),
     save: async (v) => { const a = await api({ action: 'user', user: only(v, ['id', 'name', 'username', 'role']), key: v.pass ? await keyOf(v.username, v.pass) : null }); await commit({ ...ST, D: { ...D, profiles: a.profiles } }); } },
-  material: { name: 'material', table: 'materials', init: (v) => ({ unit: 'bag', ...v }), body: () => h`${inp('Material name', 'name')}${sel('Counted in', 'unit', UNITS)}`,
-    check: (v) => need(v, { name: 'Type the material name.' }) || (D.materials.some((x) => x.id !== v.id && same(x.name, v.name)) ? 'That material is already in the list.' : null),
+  material: { name: 'material', table: 'materials', init: (v) => ({ unit: 'bag', ...v }), body: () => h`${inp('Material name', 'name')}<div class="f"><label for="i-u">Counted in</label><select id="i-u" data-u="i-unit">${unitList(F.v.unit)}</select><input id="i-unit" data-k="unit" ${UNITS.some(([k]) => k === F.v.unit) ? 'hidden' : ''} value="${F.v.unit || ''}" maxlength="30" placeholder="Type the unit, for example: plank" aria-label="Your own unit">${F.old && h`<span class="hint">Changing the unit does not convert quantities you already entered.</span>`}</div>`,
+    check: (v) => need(v, { name: 'Type the material name.', unit: 'Choose a unit, or type your own.' }) || (D.materials.some((x) => x.id !== v.id && same(x.name, v.name)) ? 'That material is already in the list.' : null),
     save: (v) => Store.put('materials', text(only(v, ['id', 'name', 'unit']), ['name'])) },
   vendor: { name: 'vendor', table: 'vendors', init: (v) => v, body: () => h`${inp('Vendor name', 'name')}${inp('WhatsApp mobile number', 'mobile', 'tel', { hint: 'Used to send reminders and payment details.' })}`,
     check: (v) => need(v, { name: 'Type the vendor name.' }) || (D.vendors.some((x) => x.id !== v.id && same(x.name, v.name)) ? 'That vendor is already in the list.' : null),
@@ -451,7 +462,7 @@ async function shrink(file) {
 const sheetView = () => {
   if (S.k === 'pick') {
     const m = S.t === 'materials', q = (S.q || '').trim();
-    if (S.add) return h`<div class="sh" role="dialog" aria-modal="true" aria-label="Add new"><h2>Add ${q}</h2>${S.err && h`<p class="err" role="alert">${S.err}</p>`}${m ? h`<div class="f"><label for="s-x">Counted in</label><select id="s-x"><option value="">Choose bag, kg, tonne…</option>${UNITS.map((u) => h`<option>${u}</option>`)}</select></div>` : h`<div class="f"><label for="s-x">WhatsApp mobile number (optional)</label><input id="s-x" type="tel"></div>`}<button class="b" data-a="addName" ${busy ? 'disabled' : ''}>Add ${m ? 'material' : 'vendor'}</button>${act('Cancel', 'close', '', 's')}</div>`;
+    if (S.add) return h`<div class="sh" role="dialog" aria-modal="true" aria-label="Add new"><h2>Add ${q}</h2>${S.err && h`<p class="err" role="alert">${S.err}</p>`}${m ? h`<div class="f"><label for="s-x">Counted in</label><select id="s-x" data-u="s-o"><option value="">Choose a unit</option>${unitList(S.u)}</select><input id="s-o" ${S.u === 'other' ? '' : 'hidden'} maxlength="30" placeholder="Type the unit, for example: plank" aria-label="Your own unit"></div>` : h`<div class="f"><label for="s-x">WhatsApp mobile number (optional)</label><input id="s-x" type="tel"></div>`}<button class="b" data-a="addName" ${busy ? 'disabled' : ''}>Add ${m ? 'material' : 'vendor'}</button>${act('Cancel', 'close', '', 's')}</div>`;
     return h`<div class="sh full" role="dialog" aria-modal="true" aria-label="Choose"><div class="row" style="align-items:center"><h2>${m ? 'Choose material' : 'Choose vendor'}</h2><button class="bk" data-a="close">Close</button></div><div class="f"><label for="s-q">Search, or type a new name</label><input id="s-q" value="${S.q || ''}" autocomplete="off"></div><div class="opts" id="opts">${options()}</div></div>`;
   }
   return h`<div class="sh" role="dialog" aria-modal="true" aria-label="${S.title}"><h2>${S.title}</h2>${S.text && h`<p>${S.text}</p>`}${S.err && h`<p class="err" role="alert">${S.err}</p>`}${S.ask && h`<div class="f"><label for="s-x">${S.ask}</label><input id="s-x" type="${S.type || 'text'}"></div>`}<button class="b ${S.danger ? 'd' : ''}" data-a="${S.ok}" ${busy ? 'disabled' : ''}>${S.yes}</button>${act('Cancel', 'close', '', 's')}</div>`;
@@ -484,7 +495,7 @@ const A = {
   pick: (e) => { S = { k: 'pick', key: e.dataset.k, t: e.dataset.t, q: '' }; render(); $('#s-q').focus(); },
   choose: (e) => { set(S.key, e.dataset.id); },
   startAdd: () => { S.add = true; render(); $('#s-x').focus(); },
-  addName: async () => { const x = $('#s-x').value.trim(), s = S; if (s.t === 'materials' && !x) { s.err = 'Choose how this material is counted.'; return render(); } const row = { id: s.id ||= uid(), name: s.q.trim(), [s.t === 'materials' ? 'unit' : 'mobile']: x }; if (await run(() => Store.put(s.t, row), sheetErr)) set(s.key, row.id); },
+  addName: async () => { let x = $('#s-x').value.trim(); const s = S; if (s.t === 'materials' && x === 'other') x = $('#s-o').value.trim().toLowerCase(); if (s.t === 'materials' && !x) { s.err = 'Choose a unit, or type your own.'; s.u = $('#s-x').value; return render(); } const row = { id: s.id ||= uid(), name: s.q.trim(), [s.t === 'materials' ? 'unit' : 'mobile']: x }; if (await run(() => Store.put(s.t, row), sheetErr)) set(s.key, row.id); },
   src: (e) => { const v = F.v; v.src = e.dataset.id; if (v.src === 'new') v.contract = null; else { const o = offers(v); v.contract = null; if (o.length === 1) useContract(v, o[0]); } render(); },
   contract: (e) => { useContract(F.v, by('contracts', e.dataset.id)); render(); },
   kind: (e) => { F.v.kind = e.dataset.id; render(); },
@@ -529,6 +540,7 @@ document.addEventListener('input', (ev) => { const e = ev.target;
   if ($('#live')) $('#live').textContent = live(F.v); });
 document.addEventListener('change', async (ev) => { const e = ev.target;
   if (e.id === 'i-file' && e.files[0]) { const f = F; try { f.blob = await shrink(e.files[0]); f.err = ''; } catch (x) { f.err = x.message; scrollTo(0, 0); } if (F === f) render(); }
+  if (e.dataset.u) { const o = $('#' + e.dataset.u), own = e.value === 'other'; o.hidden = !own; if (o.dataset.k) { o.value = own ? '' : e.value; F.v[o.dataset.k] = o.value; } if (own) o.focus(); return; }
   if (e.id === 'i-files' && e.files.length) { const l = [...e.files], { id, folder } = R, bad = []; await run(async () => { for (const f of l) { try { let b = f; if (f.type !== 'application/pdf') b = await shrink(f); else if (f.size > 10485760) throw 0; const n = f.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Photo'; await Store.addFile(id, folder, b, n + (b.type === 'application/pdf' ? '.pdf' : '.jpg')); } catch (x) { if (x?.name === 'QuotaExceededError') throw x; bad.push(f.name); } } }, toast); render(); toast(bad.length ? 'Not added: ' + bad.join(', ') + '. Use photos, or PDF files up to 10 MB.' : l.length === 1 ? 'File added' : l.length + ' files added'); } });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S) A.close(); });
 document.addEventListener('submit', async (ev) => { ev.preventDefault(); if (busy) return; const id = ev.target.id, val = (q) => $(q)?.value || '';
