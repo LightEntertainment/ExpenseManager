@@ -55,3 +55,7 @@ The script in your Google account enforces these rules, not only the screens.
 - One phone keeps entries readable to whoever can unlock it. Log out before giving a phone away.
 - Forgot the owner password? In Apps Script, run **resetOwnerPassword**, then log in with `owner123` and change it at once.
 - If you change `Code.gs` later: **Deploy > Manage deployments > Edit > New version**. This keeps the same link.
+
+## Website enquiries
+
+The LPK website sends its enquiry form to the same Google link (`SAVE_TO` in `js/main.js` of the website). It can only add an enquiry, at most 60 an hour and 5 a day from one number. Only owners see enquiries in the app.
