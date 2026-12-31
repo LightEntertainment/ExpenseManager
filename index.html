@@ -40,13 +40,13 @@ main{flex:1;padding:16px 20px 56px;display:flex;flex-direction:column;gap:14px}
 .big{font-size:40px;line-height:1.05;font-weight:700;letter-spacing:-.025em;overflow-wrap:anywhere}
 .mid{font-size:21px;font-weight:700;letter-spacing:-.01em}
 .hero{background:var(--ink);color:#fff;border-radius:26px;padding:20px 20px 18px;position:relative;overflow:hidden}.hero.bl{background:var(--blue)}.hero .mut{color:#C3D0E6}.hero.bl .mut{color:#DCE7F8}.hero .big{font-size:44px;margin:4px 0 2px}
-.hero .bar{background:rgb(255 255 255/.18)}.hero .bar i{background:var(--green)}.hero .bar.over i{background:#FF8A7A}
+.hero .bar{background:rgb(255 255 255/.18)}.hero .bar i{background:var(--green)}.hero .bar.over i{background:#FF8A7A}.hero .bar.near i{background:#FFB84D}
 .hero .pr{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid rgb(255 255 255/.16)}
 .pill{display:inline-block;border-radius:99px;padding:3px 12px;font-size:14px;font-weight:600;background:var(--sky);color:var(--blue)}.pill.approved{background:var(--mint);color:#00602F}.pill.returned{background:var(--rose);color:var(--warn)}.pill.g{background:var(--green);color:var(--ink)}.pill.red{background:#FFD9D4;color:#7A1510}
 .sp{display:flex;align-items:flex-end;gap:7px;height:56px;margin-top:16px}.sp i{flex:1;border-radius:6px;background:rgb(255 255 255/.24);min-height:5px}.sp i:last-child{background:var(--green)}
 .st{border:0;text-align:left;border-radius:22px;padding:16px;background:#fff;box-shadow:var(--sh);display:flex;flex-direction:column;gap:2px}.st .big{font-size:36px}.st.g{background:var(--gdeep);color:#fff}.st.g .mut{color:#E2F5EA}.st.g .t{background:rgb(255 255 255/.18);color:#fff}.st .t{margin-bottom:10px}
 .tl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tl .it{background:#fff;border-radius:20px;box-shadow:var(--sh);border:0;padding:16px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}.tl .x{width:100%}.tl .x b{display:block;font-size:16px}.tl .x .v{font:700 21px/1.2 Rupee,Outfit,sans-serif;display:block;letter-spacing:-.01em;overflow-wrap:anywhere}.tl .x span{font-size:14.5px;display:block}
-.bar{height:9px;border-radius:9px;background:#DCE4EF;overflow:hidden;margin:10px 0 8px}.bar i{display:block;height:100%;border-radius:9px;background:var(--blue)}.bar.over i{background:var(--warn)}
+.bar{height:9px;border-radius:9px;background:#DCE4EF;overflow:hidden;margin:10px 0 8px}.bar i{display:block;height:100%;border-radius:9px;background:var(--blue)}.bar.over i{background:var(--warn)}.bar.near i{background:#E08A00}.amb{color:#9A5B00}
 .b{display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;text-decoration:none;min-height:54px;padding:8px 18px;border:0;border-radius:17px;background:var(--blue);color:#fff;font-weight:600;font-size:17.5px;width:100%}
 .b.s{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 1.5px #C6D1E0}
 .b.sm{min-height:46px;font-size:16px;border-radius:14px}.b.k{background:var(--ink)}.b.g{background:var(--gdeep)}.b.d{background:#fff;color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
@@ -119,8 +119,8 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
   addEventListener('error', function () { clearTimeout(t); t = setTimeout(stuck, 300); }, true); t = setTimeout(stuck, 6000);
 })();
 </script>
-<script src="config.js?v=14"></script>
+<script src="config.js?v=15"></script>
 <!-- Raise the number when app.js or config.js changes, so browsers do not reuse an old copy. -->
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
