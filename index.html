@@ -80,7 +80,7 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
 #sheet:not(:empty){position:fixed;inset:0;background:rgb(0 24 61/.55);z-index:5;display:flex;align-items:flex-end;justify-content:center}
 .sh{background:var(--bg);width:100%;max-width:480px;max-height:92vh;border-radius:28px 28px 0 0;padding:22px 20px 24px;display:flex;flex-direction:column;gap:14px}
 .sh.full{height:88vh}.opts{overflow-y:auto;flex:1}
-#toast{position:fixed;left:50%;transform:translateX(-50%);top:14px;z-index:9;background:var(--gdeep);color:#fff;border-radius:99px;padding:12px 22px;font-weight:600;max-width:90vw;width:max-content;text-align:center}#toast:empty{display:none}
+#toast{pointer-events:none;position:fixed;left:50%;transform:translateX(-50%);top:14px;z-index:9;background:var(--gdeep);color:#fff;border-radius:99px;padding:12px 22px;font-weight:600;max-width:90vw;width:max-content;text-align:center}#toast:empty{display:none}
 .photo{width:100%;border-radius:20px;display:block;background:#DCE4EF;min-height:120px}
 .trial{padding:14px 20px 0;font-size:15px}.trial .lk::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);margin-right:9px}.trial.hot .lk::before{background:#E08A00}.lk{border:0;background:none;padding:0;min-height:44px;font-weight:500;color:var(--mut);text-align:left}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tile{border:0;background:none;padding:0;text-align:left;font-size:14px;line-height:1.25;overflow-wrap:anywhere}.tile img,.ph{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:1;object-fit:cover;border-radius:18px;background:#DCE4EF;font-weight:600;font-size:16px;margin-bottom:5px}.tile>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.tile>.ph{display:flex}
@@ -102,7 +102,8 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
 .msg{background:#DCF5E3;border-radius:18px 18px 18px 4px;padding:14px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
 .pay{display:inline-block;border-radius:99px;padding:3px 11px;margin-top:6px;font-size:13.5px;font-weight:600}.c-ud{background:#B3261E!important;color:#fff!important}.c-un{background:#0047AB!important;color:#fff!important}.c-pn{background:#BDEBCD!important;color:#00502A!important}.c-pd{background:#00602F!important;color:#fff!important}.c-wa{background:#FFE9C2;color:#7A4700}.c-re{background:#E4E9F0;color:var(--mut)}
 .ln{display:flex;flex-direction:column;gap:12px}.rm{border:0;background:none;color:var(--warn);font-weight:600;min-height:40px;padding:0 4px}
-.sp{flex:1;min-height:60vh;border-radius:0;box-shadow:none;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}.sp h1{font-size:28px;margin:6px 0 4px}.sp .b{width:min(300px,100%)}
+.lo.sp{flex:1;min-height:60vh;border-radius:0;box-shadow:none;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}.lo.sp h1{font-size:28px;margin:6px 0 4px}.lo.sp .b{width:min(300px,100%)}
+textarea{width:100%;min-height:120px;padding:13px;border:1px solid var(--edge);border-radius:14px;background:#fff;font:inherit;font-size:16.5px;resize:vertical}.ps{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ps button:not(.rm){border:0;padding:0;background:none}.ps .photo{width:100%;height:140px;object-fit:cover;border-radius:14px;display:block;max-height:none}.hint:empty{display:none}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -127,8 +128,8 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px 12px}dt{color
   addEventListener('error', function () { clearTimeout(t); t = setTimeout(stuck, 300); }, true); t = setTimeout(stuck, 6000);
 })();
 </script>
-<script src="config.js?v=18"></script>
+<script src="config.js?v=19"></script>
 <!-- Raise the number when app.js or config.js changes, so browsers do not reuse an old copy. -->
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
