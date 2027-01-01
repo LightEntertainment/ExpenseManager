@@ -112,6 +112,8 @@ function doPost(e) {
     if (q.action === 'upload') return reply(locked(() => upload(ss, me, q)));
     if (q.action === 'file') return reply(readFile(ss, me, q));
     if (q.action === 'alerts') return reply(alerts(ss, me));
+    if (q.action === 'news') return reply(news(ss, me));
+    if (q.action === 'push') return reply(push(ss, me, q));
     if (q.action === 'assign') return reply(locked(() => setSites(ss, me, q)));
     if (q.action === 'user') return reply(locked(() => editUser(ss, me, q)));
     stop('bad', 'Unknown request.');
@@ -220,16 +222,20 @@ function enquiry(q) {
     id: v.id, date: Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'), time: Utilities.formatDate(new Date(), 'Asia/Kolkata', 'HH:mm'),
     name: cut(v.name, 80), phone: phone, email: cut(v.email, 120), type: cut(v.type, 80), location: cut(v.location, 120), budget: cut(v.budget, 60), details: cut(v.details, 500), source: cut(v.source, 40), status: 'new', note: ''
   });
-  return locked(() => {
+  let added = false;
+  const answer = locked(() => {
     const ss = book(), s = tab(ss, 'enquiries'), w = VIEW.enquiries.length;
     if (rowsOf(s).some((r) => r[w] === row.id)) return { ok: true }; // the same message arrived twice
     // Limits, so nobody can fill the Sheet: 60 an hour in all, and 5 a day from one number.
     const c = CacheService.getScriptCache(), a = 'enq|' + row.date + row.time.slice(0, 2), b = 'enq|' + row.date + digits.slice(-10), n = Number(c.get(a)) || 0, m = Number(c.get(b)) || 0;
     if (n >= 60 || m >= 5) stop('wait', 'Too many enquiries. Please call us.');
     c.put(a, String(n + 1), 3600); c.put(b, String(m + 1), 21600);
-    row._rev = nextRev(); row._op = row.id; write(ss, { enquiries: new Map() }, 'enquiries', row);
+    row._rev = nextRev(); row._op = row.id; write(ss, { enquiries: new Map() }, 'enquiries', row); added = true;
     return { ok: true };
   });
+  // The enquiry is already saved, so a problem with the notification never loses it.
+  if (added) { try { ring(book(), ownerPhones(book())); } catch (e) { console.error(e); } }
+  return answer;
 }
 
 /* ---------- entries ---------- */
@@ -377,6 +383,76 @@ function remove(ss, db, t, o) {
   tab(ss, t).deleteRow(o._row); db[t].delete(o.id);
   db[t].forEach((x) => { if (x._row > o._row) x._row--; });
   const s = ss.getSheetByName('_Deleted'); s.getRange(s.getLastRow() + 1, 1, 1, 3).setValues([[t, o.id, nextRev()]]);
+}
+
+/* ---------- instant notifications ---------- */
+/**
+ * Web push: the phone's browser gives an address at Google, Apple or Mozilla, and a signed empty message to it wakes the phone.
+ * Nothing about the enquiry is in that message. The phone then reads the details from here with its own login.
+ */
+const PUSH_HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com)\//;
+function pushTab(ss) { return hidden(ss, '_Push', ['user', 'address', 'since']); }
+/** Run this once in the editor after updating, so that Google asks for permission to send notifications. It changes nothing. */
+function allowNotifications() { UrlFetchApp.fetch('https://fcm.googleapis.com/', { muteHttpExceptions: true }); Logger.log('Notifications are allowed.'); }
+function push(ss, me, q) {
+  if (me.role !== 'owner') stop('no', 'Enquiry notifications are for the owner.');
+  if (!q.address) return { ok: true, key: pushKeys().pub };
+  const to = String(q.address);
+  if (to.length > 1000 || !PUSH_HOSTS.test(to)) stop('bad', 'This browser cannot get notifications.');
+  locked(() => { const s = pushTab(ss), l = rowsOf(s), i = l.findIndex((r) => r[1] === to); s.getRange(i < 0 ? s.getLastRow() + 1 : i + 2, 1, 1, 3).setValues([[me.id, to, new Date().toISOString()]]); });
+  return { ok: true, sent: ring(ss, [to]) };
+}
+function ownerPhones(ss) { const own = users(ss).filter((u) => u.role === 'owner').map((u) => u.id); return rowsOf(pushTab(ss)).filter((r) => own.indexOf(r[0]) >= 0).map((r) => r[1]); }
+function ring(ss, list) {
+  if (!list.length) return 0;
+  const k = pushKeys(), passes = {}, got = UrlFetchApp.fetchAll(list.map((to) => {
+    const site = to.split('/').slice(0, 3).join('/');
+    passes[site] = passes[site] || pushPass(site, k);
+    return { url: to, method: 'post', headers: { TTL: '86400', Urgency: 'high', Authorization: 'vapid t=' + passes[site] + ', k=' + k.pub }, muteHttpExceptions: true };
+  })), codes = got.map((r) => r.getResponseCode());
+  const dead = list.filter((to, i) => codes[i] === 404 || codes[i] === 410); // logged out or removed on that phone
+  if (dead.length) locked(() => { const s = pushTab(ss); rowsOf(s).map((r, i) => dead.indexOf(r[1]) >= 0 ? i + 2 : 0).filter(Boolean).reverse().forEach((n) => s.deleteRow(n)); });
+  codes.forEach((c, i) => { if (c >= 400 && c !== 404 && c !== 410) console.error('Notification refused: ' + c + ' ' + got[i].getContentText().slice(0, 200)); });
+  return codes.filter((c) => c >= 200 && c < 300).length;
+}
+/** The newest enquiries only, so a phone that was just woken gets its answer fast. */
+function news(ss, me) {
+  if (me.role !== 'owner') return { ok: true, items: [] };
+  const s = tab(ss, 'enquiries'), w = VIEW.enquiries.length, l = rowsOf(s).filter((r) => r[w]).slice(-10).map((r) => JSON.parse(r[w + 3]));
+  return { ok: true, items: l.filter((e) => e.status === 'new').reverse().map((e) => ({ id: 'e' + e.id, title: 'New enquiry: ' + e.name, text: [e.phone, e.type, e.location].filter(Boolean).join(', ') })) };
+}
+// Signing (ES256). Apps Script has no function for it, so the curve is worked out here with whole numbers.
+const EC = { p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'), x: BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), y: BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5') };
+function mod(a, m) { const r = a % m; return r < BigInt(0) ? r + m : r; }
+function inv(a, m) { let r0 = m, r1 = mod(a, m), t0 = BigInt(0), t1 = BigInt(1); while (r1) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; } return mod(t0, m); }
+function plus(a, b) {
+  if (!a) return b; if (!b) return a;
+  const p = EC.p; if (a[0] === b[0] && mod(a[1] + b[1], p) === BigInt(0)) return null;
+  const s = a[0] === b[0] ? mod((BigInt(3) * a[0] * a[0] - BigInt(3)) * inv(BigInt(2) * a[1], p), p) : mod((b[1] - a[1]) * inv(b[0] - a[0], p), p), x = mod(s * s - a[0] - b[0], p);
+  return [x, mod(s * (a[0] - x) - a[1], p)];
+}
+function times(k) { let r = null, a = [EC.x, EC.y]; while (k) { if (k & BigInt(1)) r = plus(r, a); a = plus(a, a); k >>= BigInt(1); } return r; }
+function hex64(v) { return ('0'.repeat(64) + v.toString(16)).slice(-64); }
+function b64(bytes) { return Utilities.base64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function fromHex(h) { const o = []; for (let i = 0; i < h.length; i += 2) { const v = parseInt(h.slice(i, i + 2), 16); o.push(v > 127 ? v - 256 : v); } return o; }
+function pushKeys() {
+  const p = PropertiesService.getScriptProperties(); let d = p.getProperty('push_key'), pub = p.getProperty('push_pub');
+  if (!d || !pub) {
+    d = hex64(mod(BigInt('0x' + mac('push|' + Utilities.getUuid() + Utilities.getUuid()) + mac('push2|' + Utilities.getUuid() + Utilities.getUuid())), EC.n - BigInt(1)) + BigInt(1));
+    const q = times(BigInt('0x' + d)); pub = b64(fromHex('04' + hex64(q[0]) + hex64(q[1])));
+    p.setProperty('push_key', d); p.setProperty('push_pub', pub);
+  }
+  return { d: BigInt('0x' + d), pub: pub };
+}
+function pushPass(site, k) {
+  const c = CacheService.getScriptCache(), at = 'pass|' + k.pub.slice(0, 20) + site, had = c.get(at); if (had) return had;
+  const part = (o) => b64(Utilities.newBlob(JSON.stringify(o)).getBytes()), text = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: site, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'https://lpkconstruction.co.in' });
+  const z = BigInt('0x' + hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text))); let r, s;
+  do { // a fresh secret number for every signature
+    const t = mod(BigInt('0x' + mac('once|' + k.d.toString(16) + text + Utilities.getUuid()) + mac('once2|' + k.d.toString(16) + text + Utilities.getUuid())), EC.n - BigInt(1)) + BigInt(1);
+    r = mod(times(t)[0], EC.n); s = mod(inv(t, EC.n) * (z + r * k.d), EC.n);
+  } while (!r || !s);
+  const pass = text + '.' + b64(fromHex(hex64(r) + hex64(s))); c.put(at, pass, 21600); return pass;
 }
 
 /* ---------- alerts ---------- */
