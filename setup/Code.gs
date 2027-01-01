@@ -21,11 +21,11 @@ const T = {
   vendors: { tab: 'Vendors', f: { name: 'name', mobile: text } },
   contracts: { tab: 'Contracts', f: { site: 'sites', material: 'materials', vendor: 'vendors', qty: pos, rate: pos, start: opt, until: opt, terms: text } },
   deliveries: { tab: 'Deliveries', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, due: date, delivered_on: opt, note: text, purchase: text } },
-  purchases: { tab: 'Purchases', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, rate: pos, gst: pct, date: date, note: text, photo: text, status: 'status', owner_note: text } },
+  purchases: { tab: 'Purchases', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, rate: pos, gst: pct, date: date, note: text, photo: text, status: 'status', owner_note: text, bill: text, bill_no: text } },
   funds: { tab: 'Customer funds', f: { site: 'sites', amount: pos, date: date, stage: text, mode: text, ref: text } },
   payments: { tab: 'Payments', f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
   reminders: { tab: 'Reminders', owner: true, f: { site: 'sites', kind: text, vendor: '?vendors', purchase: text, amount: money, due: date, note: text, done_on: opt } },
-  files: { tab: 'Files', f: { site: 'sites', folder: 'name', name: 'name', type: text, size: money, date: date } },
+  files: { tab: 'Files', f: { site: '?sites', vendor: text, folder: 'name', name: 'name', type: text, size: money, date: date } },
   sends: { tab: 'WhatsApp history', f: { date: date, time: text, site: text, party: text, who: text, phone: text, vendor: text, what: text, message: 'long', file: text, link: text } },
   enquiries: { tab: 'Enquiries', owner: true, f: { date: date, time: text, name: 'name', phone: text, email: text, type: text, location: text, budget: text, details: text, source: text, status: 'stage', note: text } }
 };
@@ -38,11 +38,11 @@ const VIEW = {
   vendors: [['Vendor', (r) => r.name], ['Mobile', (r) => r.mobile]],
   contracts: [['Site', site], ['Material', mat], ['Vendor', ven], ['Agreed quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['Value', (r) => r2(r.qty * r.rate)], ['Start', (r) => r.start], ['Valid until', (r) => r.until], ['Terms', (r) => r.terms]],
   deliveries: [['Due', (r) => r.due], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Delivered on', (r) => r.delivered_on || 'Not yet'], ['Bill amount', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? billOf(p) : ''; }], ['Note', (r) => r.note]],
-  purchases: [['Date', (r) => r.date], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => r2(r2(r.qty * r.rate) * (r.gst || 0) / 100)], ['Amount', (r) => billOf(r)], ['Rate from', (r) => r.contract ? 'Contract' : 'New entry'], ['Status', (r) => ({ waiting: 'Waiting', approved: 'Approved', returned: 'Sent back' })[r.status]], ['Note', (r) => r.note], ['Bill photo', (r, n, db) => { const f = db.files && db.files.get(r.photo); return f ? f.url : ''; }], ['Added by', (r) => r.by]],
+  purchases: [['Date', (r) => r.date], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => r2(r2(r.qty * r.rate) * (r.gst || 0) / 100)], ['Amount', (r) => billOf(r)], ['Bill no.', (r) => r.bill_no || ''], ['Rate from', (r) => r.contract ? 'Contract' : 'New entry'], ['Status', (r) => ({ waiting: 'Waiting', approved: 'Approved', returned: 'Sent back' })[r.status]], ['Note', (r) => r.note], ['Bill photo', (r, n, db) => { const f = db.files && db.files.get(r.photo); return f ? f.url : ''; }], ['Added by', (r) => r.by]],
   funds: [['Date', (r) => r.date], ['Site', site], ['Amount', (r) => r.amount], ['Payment for', (r) => r.stage], ['Received by', (r) => r.mode], ['Reference', (r) => r.ref]],
   payments: [['Date', (r) => r.date], ['Site', site], ['Paid to', (r, n) => r.vendor ? n('vendors', r.vendor) : r.payee], ['Amount', (r) => r.amount], ['Paid by', (r) => r.mode], ['Reference', (r) => r.ref], ['For the bill', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? n('materials', p.material) + ', ' + p.date : ''; }]],
   reminders: [['Date', (r) => r.due], ['Site', site], ['What', (r) => ({ vendor: 'Pay vendor', customer: 'Ask customer' })[r.kind] || 'Other'], ['Vendor', ven], ['Amount', (r) => r.amount || ''], ['Note', (r) => r.note], ['Done on', (r) => r.done_on || 'Not yet']],
-  files: [['Date', (r) => r.date], ['Site', site], ['Folder', (r) => r.folder], ['File', (r) => r.name], ['Link', (r) => r.url], ['Added by', (r) => r.by]],
+  files: [['Date', (r) => r.date], ['Site', site], ['Vendor', (r, n) => r.vendor ? n('vendors', r.vendor) : ''], ['Folder', (r) => r.folder], ['File', (r) => r.name], ['Link', (r) => r.url], ['Added by', (r) => r.by]],
   sends: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Site', site], ['Sent to', (r) => r.who], ['Phone', (r) => r.phone], ['About', (r) => r.what], ['Message', (r) => r.message], ['PDF', (r, n, db) => { const f = db.files && db.files.get(r.file); return f ? f.url : ''; }], ['Sent by', (r) => r.by]],
   enquiries: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Name', (r) => r.name], ['Phone', (r) => r.phone], ['Email', (r) => r.email], ['Project type', (r) => r.type], ['Location', (r) => r.location], ['Budget', (r) => r.budget], ['Details', (r) => r.details], ['Status', (r) => ({ new: 'New', contacted: 'Contacted', won: 'Won', rejected: 'Rejected' })[r.status]], ['Our note', (r) => r.note], ['Came from', (r) => r.source]]
 };
@@ -323,13 +323,19 @@ function remove(ss, db, t, o) {
 }
 
 /* ---------- Drive ---------- */
-function folder(ss, st, name) {
-  const s = ss.getSheetByName('_Folders'), key = st.id + (name ? '|' + name.toLowerCase() : '');
+function folder(ss, st, name, known) {
+  const s = ss.getSheetByName('_Folders'), key = st.id + (name ? '|' + (known || name.toLowerCase()) : '');
   const hit = rowsOf(s).find((r) => r[0] === key);
   if (hit) { try { const f = DriveApp.getFolderById(hit[1]); if (!f.isTrashed()) return f; } catch (e) { /* made again below */ } }
   const parent = name ? folder(ss, st) : DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('root'));
   const f = parent.createFolder(name || st.name), i = rowsOf(s).findIndex((r) => r[0] === key);
   s.getRange(i < 0 ? s.getLastRow() + 1 : i + 2, 1, 1, 2).setValues([[key, f.getId()]]);
+  return f;
+}
+/** One folder for each vendor, over all sites: Site Expenses > Vendors > the vendor's name. */
+function vendorFolder(ss, v) {
+  const f = folder(ss, { id: 'vendors', name: 'Vendors' }, v.name, v.id);
+  if (f.getName() !== v.name) f.setName(v.name);
   return f;
 }
 function upload(ss, me, q) {
@@ -341,7 +347,9 @@ function upload(ss, me, q) {
   if (['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].indexOf(row.type) < 0) stop('bad', 'Only photos and PDF files can be added.');
   const bytes = Utilities.base64Decode(q.data);
   if (bytes.length > MAX_FILE) stop('bad', 'The file is larger than 10 MB.');
-  const f = folder(ss, db.sites.get(row.site), row.folder).createFile(Utilities.newBlob(bytes, row.type, row.name));
+  const ven = db.vendors.get(row.vendor), to = row.site ? folder(ss, db.sites.get(row.site), row.folder) : ven ? vendorFolder(ss, ven) : folder(ss, { id: 'reports', name: 'Owner reports' });
+  const f = to.createFile(Utilities.newBlob(bytes, row.type, row.name));
+  if (row.site && ven) { try { vendorFolder(ss, ven).createShortcut(f.getId()).setName(row.name); } catch (e) { console.error(e); } } // also listed in the vendor's own folder
   row.size = bytes.length; row.drive = f.getId(); row.url = f.getUrl(); row.created_by = me.id; row.by = me.name; row._rev = nextRev(); row._op = q.op;
   write(ss, db, 'files', row);
   db.purchases.forEach((p) => { if (p.photo === row.id) write(ss, db, 'purchases', p); }); // adds the photo link to its purchase
