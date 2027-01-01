@@ -23,3 +23,24 @@ self.addEventListener('fetch', (e) => {
     return Promise.race([fresh.then((r) => r.ok ? r : had, () => had), new Promise((ok) => setTimeout(() => ok(had), 1500))]);
   })());
 });
+
+/* A push has no content. Show something at once, because the phone requires it, then put the details of the enquiry in its place. */
+const kv = (mode, f) => new Promise((ok) => { const q = indexedDB.open('site-expenses', 1); q.onupgradeneeded = () => { q.result.createObjectStore('kv'); q.result.createObjectStore('blobs'); }; q.onerror = () => ok(null); q.onsuccess = () => { const d = q.result, r = f(d.transaction('kv', mode).objectStore('kv')); r.onsuccess = () => { ok(r.result); d.close(); }; r.onerror = () => { ok(null); d.close(); }; }; });
+const LOOK = { icon: 'icon-192.png', badge: 'badge.png', vibrate: [300, 150, 300], data: { go: 'enquiries' } };
+self.addEventListener('push', (e) => e.waitUntil((async () => {
+  const show = (t, o) => self.registration.showNotification(t, { ...LOOK, ...o, ...(o.silent ? { vibrate: undefined } : {}) });
+  await show('LPK Construction', { body: 'New message from the website. Tap to open.', tag: 'lpk', renotify: true });
+  try {
+    const s = await kv('readonly', (o) => o.get('session')), seen = await kv('readonly', (o) => o.get('seen')); if (!s?.token) return;
+    const a = await (await fetch(s.link, { method: 'POST', body: JSON.stringify({ action: 'news', token: s.token }) })).json(); if (!a.ok) return;
+    await kv('readwrite', (o) => o.put(a.items.map((x) => x.id), 'seen'));
+    const l = seen ? a.items.filter((x) => !seen.includes(x.id)) : [];
+    if (!seen || !l.length) return show('LPK Construction', { body: seen ? 'Open the app to see the enquiries.' : 'Notifications are working on this phone.', tag: 'lpk', silent: true });
+    for (const c of await self.registration.getNotifications({ tag: 'lpk' })) c.close();
+    for (const x of l.slice(0, 5)) await show(x.title, { body: x.text, tag: x.id, requireInteraction: true });
+  } catch {}
+})()));
+self.addEventListener('notificationclick', (e) => { e.notification.close(); e.waitUntil((async () => {
+  for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) if ('focus' in c) { c.postMessage({ go: 'enquiries' }); return c.focus(); }
+  return self.clients.openWindow('./?go=enquiries');
+})()); });

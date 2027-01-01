@@ -191,9 +191,11 @@ async function round() {
   for (const t of Object.keys(T_ALL)) { if (!since) d[t] = d[t].filter((x) => OUT[t + ':' + x.id] || x._local); for (const x of a.rows[t] || []) if (!OUT[t + ':' + x.id]) putRow(t, x); }
   for (const g of a.gone) if (d[g.t] && !OUT[g.t + ':' + g.id]) drop(g.t, g.id);
   d.profiles = a.profiles;
+  // Rows deleted by hand in the Google Sheet are not reported one by one. When the numbers differ, fetch everything again.
+  const off = since && a.count && Object.keys(a.count).some((t) => d[t] && d[t].filter((x) => x._rev && !x._local).length !== a.count[t] + Object.values(OUT).filter((o) => o.t === t && o.row && o.base && !d[t].some((x) => x.id === o.id)).length - Object.values(OUT).filter((o) => o.t === t && o.del && o.base).length);
   const changed = areaOf(SES.me) !== areaOf(a.me) && a.me.role !== 'customer'; ME = a.me; await saveSession({ ...SES, me: a.me });
-  await commit({ ...ST, D: d, OUT, ISS, since: changed ? 0 : a.rev });
-  if (changed) return round();
+  await commit({ ...ST, D: d, OUT, ISS, since: changed || off ? 0 : a.rev });
+  if (changed || off) return round();
   if (Object.values(ST.OUT).some((o) => !ops.some((x) => x.op === o.op))) return round();
 }
 const T_ALL = Object.fromEntries(TABLES.filter((t) => t !== 'profiles').map((t) => [t, 1]));
@@ -424,6 +426,23 @@ const team = (role, site) => D.profiles.filter((p) => p.role === role && (p.site
 const keeper = (site) => team('engineer', site).map((p) => p.name).join(', ') || 'Owner only';
 const CUSTOMER_MAY = ['login', 'connect', 'password', 'load', 'fail', 'mine', 'came', 'dailies', 'daily', 'file', 'report', 'lock', 'sync'];
 const canWatch = () => !!window.LPKApp?.watch;
+// Instant enquiry notifications, in Chrome on Android and computers, and on an iPhone once the app is on the home screen.
+const canPush = () => !window.claude && !NATIVE && !WRAP && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const iPhoneTab = () => /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+let PUSH = false;
+const bytesOf = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const pushSub = async () => canPush() ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
+async function pushOn() {
+  const ask = await Notification.requestPermission(); // must come first: the phone only asks right after a tap
+  if (ask !== 'granted') throw new Error('Notifications are blocked. In the browser open Site settings for this page, allow Notifications, then try again.');
+  const { key } = await api({ action: 'push' }), reg = await navigator.serviceWorker.ready, k = bytesOf(key); let s = await reg.pushManager.getSubscription();
+  if (s && [...new Uint8Array(s.options.applicationServerKey || [])].join() !== [...k].join()) { await s.unsubscribe(); s = null; }
+  s ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k });
+  await idb.del('kv', 'seen'); const a = await api({ action: 'push', address: s.endpoint });
+  if (!a.sent) { await s.unsubscribe(); throw new Error('The test notification could not be sent. Try again in a minute.'); }
+  PUSH = true;
+}
+async function pushOff() { try { await (await pushSub())?.unsubscribe(); } catch {} PUSH = false; }
 // Vendors of one material, lowest first, by the last rate each one charged (before GST).
 const ratesOf = (m, skip) => groupBy(D.purchases.filter((p) => p.material === m && p.status !== 'returned' && p.id !== skip), 'vendor').map((g) => { const l = newest(g.l); return { v: g.k, last: l[0], rate: num(l[0].rate), low: Math.min(...l.map((x) => num(x.rate))), times: l.length, q: g.q }; }).sort((a, b) => a.rate - b.rate);
 const cheaper = (m, vendor, rate, skip) => { if (!m || !(num(rate) > 0)) return ''; const x = ratesOf(m, skip).find((y) => y.v !== vendor && y.rate < num(rate)); return x ? `${nm('vendors', x.v)} charged less: ${rs(x.rate)} on ${dt(x.last.date)}` : ''; };
@@ -653,7 +672,8 @@ const V = {
   form: () => { if (!F || F.f !== R.f) openForm(); const X = FORMS[R.f]; if (!F) return gone();
     return h`${top((F.old ? 'Edit ' : 'Add ') + X.name, F.v.site && R.f !== 'site' ? nm('sites', F.v.site) : null)}<main>${F.err && h`<p class="err" role="alert">${F.err}</p>`}${X.body(F.v)}${F.old && owner() && !X.keep && act('Delete', 'askDelete', '', 'd')}${F.old && !owner() && R.f === 'purchase' && act('Delete', 'askDelete', '', 'd')}</main>${foot(h`${X.total && h`<div class="row"><span>Total</span><b class="mid" id="total">${X.total(F.v)}</b></div>`}<button class="b" data-a="save" ${busy ? 'disabled' : ''}>${busy ? 'Saving' : 'Save ' + X.name}</button>`)}`; }
 };
-const settings = () => h`<div class="card list">${item('App lock', LOCK ? 'On' : 'Off', canPhoneLock() ? 'Fingerprint, phone lock or PIN' : 'PIN', '', '', 'lock', {}, 'lock', 'n')}${LIVE && canWatch() && h`<button class="it i" data-a="watch">${tl('bell', WATCH ? 'g' : 'n')}<span><span class="row"><b>Phone notifications</b><b>${WATCH ? 'On' : 'Off'}</b></span><span class="mut">${owner() ? 'Payments due, late deliveries, new bills' : ME.role === 'customer' ? 'New reports from your site' : 'Deliveries due, bills sent back'}</span></span></button>`}</div>`;
+const pushRow = () => !LIVE || !owner() || NATIVE || WRAP || window.claude ? '' : canPush() ? h`<button class="it i" data-a="push" ${busy ? 'disabled' : ''}>${tl('bell', PUSH ? 'g' : 'n')}<span><span class="row"><b>Enquiry notifications</b><b>${PUSH ? 'On' : 'Off'}</b></span><span class="mut">${PUSH ? 'A popup with sound, as soon as an enquiry comes' : 'Tap to turn on. A test comes at once.'}</span></span></button>` : iPhoneTab() ? h`<div class="it"><b>Enquiry notifications</b><br><span class="mut">In Safari tap Share, then Add to Home Screen. Open the app from there and turn them on here.</span></div>` : '';
+const settings = () => h`<div class="card list">${pushRow()}${item('App lock', LOCK ? 'On' : 'Off', canPhoneLock() ? 'Fingerprint, phone lock or PIN' : 'PIN', '', '', 'lock', {}, 'lock', 'n')}${LIVE && canWatch() && h`<button class="it i" data-a="watch">${tl('bell', WATCH ? 'g' : 'n')}<span><span class="row"><b>Phone notifications</b><b>${WATCH ? 'On' : 'Off'}</b></span><span class="mut">${owner() ? 'Enquiries, payments due, late deliveries, new bills. Checked every 15 minutes or more.' : ME.role === 'customer' ? 'New reports from your site' : 'Deliveries due, bills sent back'}</span></span></button>`}</div>`;
 const dailyItem = (x) => h`<button class="it i" data-a="go" data-to="daily" data-p="${JSON.stringify({ id: x.id })}">${tl('photo', x.share ? 'g' : 'n')}<span><span class="row"><b>${dt(x.date)}</b><b>${(x.photos || []).length ? count(x.photos.length, 'photo') : ''}</b></span><span class="mut" style="display:block">${x.work.length > 90 ? x.work.slice(0, 90) + '…' : x.work}</span></span></button>`;
 const priceRows = (q) => { const l = D.materials.filter((m) => !q || m.name.toLowerCase().includes(q)).map((m) => ({ m, r: ratesOf(m.id) })).filter((x) => x.r.length).sort((a, b) => b.r.length - a.r.length || a.m.name.localeCompare(b.m.name));
   return l.length ? l.map(({ m, r }) => h`<div class="card"><div class="row"><b>${m.name}</b><span class="mut">per ${m.unit}</span></div>${r.map((x, i) => h`<button class="it" style="padding:12px 0 0" data-a="go" data-to="vbill" data-p="${JSON.stringify({ vendor: x.v, site: null })}"><span class="row"><span>${nm('vendors', x.v)}${!i && r.length > 1 && h` <span class="tg won">Lowest</span>`}</span><b>${rs(x.rate)}</b></span><span class="row mut"><span>${dt(x.last.date)}, bought ${x.times} ${x.times === 1 ? 'time' : 'times'}</span><span>${i ? rs(x.rate - r[0].rate) + ' more' : ''}</span></span></button>`)}</div>`) : h`<p class="card mut">${q ? 'No material matches.' : 'Prices appear here after the first purchases.'}</p>`; };
@@ -1115,6 +1135,7 @@ const A = {
   unlock: () => askPhone(), forgot: () => A.quit(),
   lockPhone: async () => { LOCK = { k: 'phone' }; await idb.put('kv', 'lock', LOCK); R = { n: 'lock' }; render(); toast('App lock is on'); },
   lockOff: async () => { LOCK = null; await idb.del('kv', 'lock'); R = { n: 'lock' }; render(); toast('App lock is off'); },
+  push: async () => { if (PUSH) { await pushOff(); render(); return toast('Enquiry notifications are off'); } if (await run(pushOn, toast)) { render(); toast('Enquiry notifications are on'); } },
   watch: async () => { WATCH = !WATCH; await idb.put('kv', 'watch', WATCH); watchPhone(); render(); toast(WATCH ? 'Notifications are on. Allow them if the phone asks.' : 'Notifications are off'); },
   addLine: () => { const v = F.v, p = v.L.at(-1), i = ++v.n; v.L.push(i); for (const k of ['s', 't', 'e']) v[k + i] = v[k + p] || ''; render(); document.querySelector('#i-s' + i).scrollIntoView({ block: 'center' }); },
   dropLine: (e) => { F.v.L = F.v.L.filter((i) => i !== +e.dataset.id); render(); },
@@ -1149,10 +1170,10 @@ const A = {
   backup: () => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' })); a.href = u; a.download = 'site-expenses-backup-' + today() + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
   home: () => { history.replaceState(null, ''); location.reload(); },
   // Leaves the login only. Entries that were not sent stay on this phone for the next login with the same account.
-  quit: async () => { await saveSession(null); tell('session'); history.replaceState(null, ''); location.reload(); },
+  quit: async () => { await pushOff(); await idb.del('kv', 'seen'); await saveSession(null); tell('session'); history.replaceState(null, ''); location.reload(); },
   reset: () => { F = S = null; go('sites'); },
   logout: () => { if (LIVE && waiting()) { S = { title: `${waiting()} not sent yet`, text: 'Logging out removes this account from the phone. Entries that were not sent will be lost. Sync first to keep them.', ok: 'leave', yes: 'Log out and lose them', danger: true }; return render(); } A.leave(); },
-  leave: async () => { if (syncing) return toast('Wait until the sync finishes.'); clearTimeout(lt); if (LIVE) { const ids = D.files.map((x) => x.id); await idb.del('kv', 'st:' + space()); for (const k of ids) await idb.del('blobs', k); await saveSession(null); } else who.set(null); tell('session'); ST = null; D = {}; ME = null; R = { n: 'login' }; F = S = null; push(R, true); render(); }
+  leave: async () => { if (syncing) return toast('Wait until the sync finishes.'); await pushOff(); await idb.del('kv', 'seen'); clearTimeout(lt); if (LIVE) { const ids = D.files.map((x) => x.id); await idb.del('kv', 'st:' + space()); for (const k of ids) await idb.del('blobs', k); await saveSession(null); } else who.set(null); tell('session'); ST = null; D = {}; ME = null; R = { n: 'login' }; F = S = null; push(R, true); render(); }
 };
 function set(k, id) { const v = F.v; v[k] = id; S = null; F.err = '';
   if (F.f === 'multi') { if (k[0] === 'm') { const i = k.slice(1); delete v['g' + i]; v['r' + i] = mRate(v, i); } else if (k === 'vendor') for (const i of v.L) if (v['m' + i] && !num(v['r' + i])) v['r' + i] = mRate(v, i); }
@@ -1215,6 +1236,7 @@ async function boot(kept) {
     if (LIVE) { SES = await idb.get('kv', 'session') || null; if (SES && SES.link !== LINK) SES = null; if (!SES) { R = { n: 'login', err: R.err }; return render(); } ME = SES.me; if (SES.must) { R = { n: 'password' }; return render(); } }
     else if (!who.get()) { R = { n: ['login', 'connect'].includes(R.n) ? R.n : 'login', err: R.err }; return render(); }
     LOCK = await idb.get('kv', 'lock') || null; WATCH = !!await idb.get('kv', 'watch'); if (LOCK && LIVE && !LOCKED && !boot.ran) { LOCKED = true; } boot.ran = true; watchPhone();
+    pushSub().then((s) => { PUSH = !!s && Notification.permission === 'granted'; if (PUSH && R.n === 'more') render(); }).catch(() => {});
     await Store.load();
     if (!LIVE) ME = by('profiles', who.get()) || D.profiles[0];
     // Only a phone with nothing saved yet has to wait for Google. Otherwise the app opens at once and syncs behind.
@@ -1222,6 +1244,7 @@ async function boot(kept) {
     if (['login', 'connect', 'fail', 'password'].includes(R.n)) R = { n: 'sites' };
     if (R.n === 'insights' && !owner()) R = { n: 'sites' };
     if (kept?.R && !['login', 'password', 'connect'].includes(kept.R.n)) { R = kept.R; if (kept.F) F = kept.F; } else if (!F && history.state?.r && !['login', 'password', 'connect', 'fail'].includes(history.state.r.n)) R = history.state.r;
+    if (/[?&]go=enquiries\b/.test(location.search) && owner()) { R = { n: 'enquiries' }; F = null; try { history.replaceState({ r: R, d: 0 }, '', location.pathname); } catch {} }
     push(R, true); render(); if (LOCKED && LOCK.k === 'phone') askPhone(); if (LIVE) sync();
   } catch (e) { R = { n: 'fail', err: explain(e) }; render(); }
 }
@@ -1230,6 +1253,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && LI
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && DOC?.box.classList.contains('max')) DOC.box.querySelector('.fu').click(); });
 window.claude?.hot?.snapshot?.(() => ({ R, F: F && { ...F, blob: null, v: { ...F.v, pass: undefined } } }));
 window.APP_OK = true;
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.go === 'enquiries' && ME && owner() && !F && !busy) { go('enquiries'); sync(); } });
 // A tab or app left open for days moves to the newest version by itself, when nothing is being typed or sent.
 const VER = +(document.querySelector('script[src*="app.js?v="]')?.src.match(/v=(\d+)/)?.[1] || 0); let looked = 0;
 async function newer() {
