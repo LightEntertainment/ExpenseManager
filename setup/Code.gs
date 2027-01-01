@@ -375,8 +375,9 @@ function sync(ss, me, q) {
   if (Object.keys(renamed).length) ORDER.forEach((t) => { if (t === 'site_money' || t === 'quotes' ? renamed.sites : Object.keys(T[t].f).some((k) => renamed[String(T[t].f[k]).replace('?', '')])) redraw(ss, db, t); });
   const since = Number(q.since) || 0, rows = {}, see = (t, x) => allowed(me, t, x);
   ORDER.forEach((t) => { if (see(t)) rows[t] = Array.from(db[t].values()).filter((x) => x._rev > since && see(t, x)).map((x) => me.role === 'customer' ? forCustomer(t, x) : strip(x)); });
+  const count = {}; Object.keys(rows).forEach((t) => { count[t] = Array.from(db[t].values()).filter((x) => see(t, x)).length; }); // lets a phone notice rows deleted by hand in the Sheet
   const gone = since ? rowsOf(ss.getSheetByName('_Deleted')).filter((r) => Number(r[2]) > since && see(r[0])).map((r) => ({ t: r[0], id: r[1] })) : [];
-  return { ok: true, results: results, rows: rows, gone: gone, rev: Number(PropertiesService.getScriptProperties().getProperty('rev')), me: pub(me), profiles: people(ss, me) };
+  return { ok: true, results: results, rows: rows, count: count, gone: gone, rev: Number(PropertiesService.getScriptProperties().getProperty('rev')), me: pub(me), profiles: people(ss, me) };
 }
 function strip(o) { const x = {}; Object.keys(o).forEach((k) => { if (k !== '_row' && k !== '_op' && k !== 'drive') x[k] = o[k]; }); return x; }
 function remove(ss, db, t, o) {
