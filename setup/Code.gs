@@ -18,7 +18,7 @@ const T = {
   site_money: { tab: 'Site budgets', owner: true, f: { contract_value: money, budget: money } },
   quotes: { tab: 'Site estimates', f: { base: money, split: text, stages: 'stages', extras: 'stages', extra: money, cont: money, cont_in: text, disc: money, disc_in: text, gst: pct } },
   materials: { tab: 'Materials', f: { name: 'name', unit: 'name', hsn: text, gst: pct } },
-  vendors: { tab: 'Vendors', f: { name: 'name', mobile: text } },
+  vendors: { tab: 'Vendors', f: { name: 'name', mobile: text, place: text } },
   contracts: { tab: 'Contracts', f: { site: 'sites', material: 'materials', vendor: 'vendors', qty: pos, rate: pos, start: opt, until: opt, terms: text } },
   deliveries: { tab: 'Deliveries', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, due: date, delivered_on: opt, note: text, purchase: text } },
   purchases: { tab: 'Purchases', f: { site: 'sites', material: 'materials', vendor: 'vendors', contract: '?contracts', qty: pos, rate: pos, gst: pct, date: date, note: text, photo: text, status: 'status', owner_note: text, bill: text, bill_no: text } },
@@ -26,6 +26,7 @@ const T = {
   payments: { tab: 'Payments', f: { site: 'sites', vendor: '?vendors', payee: text, amount: pos, date: date, mode: text, ref: text, purchase: text } },
   reminders: { tab: 'Reminders', owner: true, f: { site: 'sites', kind: text, vendor: '?vendors', purchase: text, amount: money, due: date, note: text, done_on: opt } },
   files: { tab: 'Files', f: { site: '?sites', vendor: text, folder: 'name', name: 'name', type: text, size: money, date: date } },
+  daily: { tab: 'Daily reports', f: { site: 'sites', date: date, work: 'long', workers: money, crew: text, next: text, note: text, share: 'flag', photos: 'ids' } },
   sends: { tab: 'WhatsApp history', f: { date: date, time: text, site: text, party: text, who: text, phone: text, vendor: text, what: text, message: 'long', file: text, link: text } },
   enquiries: { tab: 'Enquiries', owner: true, f: { date: date, time: text, name: 'name', phone: text, email: text, type: text, location: text, budget: text, details: text, source: text, status: 'stage', note: text } }
 };
@@ -35,7 +36,7 @@ const VIEW = {
   site_money: [['Site', (r, n) => n('sites', r.id)], ['Contract value', (r, n, db) => { const q = db.quotes && db.quotes.get(r.id); return q && q.base > 0 ? quoteSum(q).total : r.contract_value; }], ['Budget', (r) => r.budget]],
   quotes: [['Site', (r, n) => n('sites', r.id)], ['Stage now', (r) => { const s = r.stages.find((x) => !x.done); return s ? s.n : r.stages.length ? 'All finished' : ''; }], ['Work value', (r) => r.base], ['Stages', (r) => r.stages.map((x) => x.n + ': ' + r2(stageAmt(r, x))).join('\n')], ['Additional work', (r) => (r.extras || []).map((x) => x.n + ': ' + r2(x.v)).join('\n')], ['Additional cost', (r) => r.extra], ['Contingency', (r) => quoteSum(r).cont], ['Discount', (r) => quoteSum(r).disc], ['Before GST', (r) => quoteSum(r).net], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => quoteSum(r).gst], ['Total', (r) => quoteSum(r).total]],
   materials: [['Material', (r) => r.name], ['Unit', (r) => r.unit], ['HSN', (r) => r.hsn], ['GST %', (r) => r.gst]],
-  vendors: [['Vendor', (r) => r.name], ['Mobile', (r) => r.mobile]],
+  vendors: [['Vendor', (r) => r.name], ['Mobile', (r) => r.mobile], ['Place', (r) => r.place]],
   contracts: [['Site', site], ['Material', mat], ['Vendor', ven], ['Agreed quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['Value', (r) => r2(r.qty * r.rate)], ['Start', (r) => r.start], ['Valid until', (r) => r.until], ['Terms', (r) => r.terms]],
   deliveries: [['Due', (r) => r.due], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Delivered on', (r) => r.delivered_on || 'Not yet'], ['Bill amount', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? billOf(p) : ''; }], ['Note', (r) => r.note]],
   purchases: [['Date', (r) => r.date], ['Site', site], ['Material', mat], ['Vendor', ven], ['Quantity', (r) => r.qty], ['Unit', unitOf], ['Rate', (r) => r.rate], ['GST %', (r) => r.gst || 0], ['GST amount', (r) => r2(r2(r.qty * r.rate) * (r.gst || 0) / 100)], ['Amount', (r) => billOf(r)], ['Bill no.', (r) => r.bill_no || ''], ['Rate from', (r) => r.contract ? 'Contract' : 'New entry'], ['Status', (r) => ({ waiting: 'Waiting', approved: 'Approved', returned: 'Sent back' })[r.status]], ['Note', (r) => r.note], ['Bill photo', (r, n, db) => { const f = db.files && db.files.get(r.photo); return f ? f.url : ''; }], ['Added by', (r) => r.by]],
@@ -43,6 +44,7 @@ const VIEW = {
   payments: [['Date', (r) => r.date], ['Site', site], ['Paid to', (r, n) => r.vendor ? n('vendors', r.vendor) : r.payee], ['Amount', (r) => r.amount], ['Paid by', (r) => r.mode], ['Reference', (r) => r.ref], ['For the bill', (r, n, db) => { const p = db.purchases && db.purchases.get(r.purchase); return p ? n('materials', p.material) + ', ' + p.date : ''; }]],
   reminders: [['Date', (r) => r.due], ['Site', site], ['What', (r) => ({ vendor: 'Pay vendor', customer: 'Ask customer' })[r.kind] || 'Other'], ['Vendor', ven], ['Amount', (r) => r.amount || ''], ['Note', (r) => r.note], ['Done on', (r) => r.done_on || 'Not yet']],
   files: [['Date', (r) => r.date], ['Site', site], ['Vendor', (r, n) => r.vendor ? n('vendors', r.vendor) : ''], ['Folder', (r) => r.folder], ['File', (r) => r.name], ['Link', (r) => r.url], ['Added by', (r) => r.by]],
+  daily: [['Date', (r) => r.date], ['Site', site], ['Work done', (r) => r.work], ['Workers', (r) => r.workers || ''], ['Who', (r) => r.crew], ['Next', (r) => r.next], ['Office note', (r) => r.note], ['Shown to customer', (r) => r.share ? 'Yes' : 'No'], ['Photos', (r, n, db) => (r.photos || []).map((i) => { const f = db.files && db.files.get(i); return f ? f.url : ''; }).filter(Boolean).join('\n')], ['Added by', (r) => r.by]],
   sends: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Site', site], ['Sent to', (r) => r.who], ['Phone', (r) => r.phone], ['About', (r) => r.what], ['Message', (r) => r.message], ['PDF', (r, n, db) => { const f = db.files && db.files.get(r.file); return f ? f.url : ''; }], ['Sent by', (r) => r.by]],
   enquiries: [['Date', (r) => r.date], ['Time', (r) => r.time], ['Name', (r) => r.name], ['Phone', (r) => r.phone], ['Email', (r) => r.email], ['Project type', (r) => r.type], ['Location', (r) => r.location], ['Budget', (r) => r.budget], ['Details', (r) => r.details], ['Status', (r) => ({ new: 'New', contacted: 'Contacted', won: 'Won', rejected: 'Rejected' })[r.status]], ['Our note', (r) => r.note], ['Came from', (r) => r.source]]
 };
@@ -109,6 +111,8 @@ function doPost(e) {
     if (q.action === 'sync') return reply(locked(() => sync(ss, me, q)));
     if (q.action === 'upload') return reply(locked(() => upload(ss, me, q)));
     if (q.action === 'file') return reply(readFile(ss, me, q));
+    if (q.action === 'alerts') return reply(alerts(ss, me));
+    if (q.action === 'assign') return reply(locked(() => setSites(ss, me, q)));
     if (q.action === 'user') return reply(locked(() => editUser(ss, me, q)));
     stop('bad', 'Unknown request.');
   } catch (x) { return reply({ ok: false, code: x.code || 'error', message: x.message || String(x) }); }
@@ -141,7 +145,30 @@ function whoIs(ss, t) {
   if (!u || u.role === 'off' || String(u.ver) !== p[1]) stop('login', 'Log in again.');
   return u;
 }
-function pub(u) { return { id: u.id, name: u.name, username: u.username, role: u.role }; }
+function pub(u) { return { id: u.id, name: u.name, username: u.username, role: u.role, sites: sitesOf(u) }; }
+function sitesOf(u) { return Array.isArray(u.sites) ? u.sites : []; }
+/** Who is in the list on each phone: the owner sees everyone; an engineer sees names, and the customers of their own sites; a customer only themself. */
+function people(ss, me) {
+  const mine = sitesOf(me);
+  if (me.role === 'customer') return [pub(me)];
+  return users(ss).map((u) => {
+    if (me.role === 'owner') return pub(u);
+    const s = sitesOf(u).filter((x) => mine.indexOf(x) >= 0), o = { id: u.id, name: u.name, role: u.role, sites: s };
+    if (u.role === 'customer') { if (!s.length) return { id: u.id, name: u.name, role: 'customer', sites: [] }; if (s.length === sitesOf(u).length) o.username = u.username; }
+    return o;
+  });
+}
+function setSites(ss, me, q) {
+  if (me.role !== 'owner') stop('no', 'Only the owner can choose the engineer of a site.');
+  if (!loadAll(ss).sites.has(id(q.site))) stop('bad', 'This site has not reached Google yet. Sync, then try again.');
+  const who = (Array.isArray(q.users) ? q.users : []).map(id);
+  users(ss).forEach((u) => {
+    if (u.role !== 'engineer') return;
+    const has = sitesOf(u).indexOf(q.site) >= 0, want = who.indexOf(u.id) >= 0;
+    if (has !== want) { u.sites = sitesOf(u).filter((x) => x !== q.site).concat(want ? [q.site] : []); saveUser(ss, u); }
+  });
+  return { ok: true, profiles: people(ss, me) };
+}
 function login(q) {
   const name = String(q.username || '').trim().toLowerCase().slice(0, 40), c = CacheService.getScriptCache(), k = 'try|' + name, n = Number(c.get(k)) || 0;
   if (n >= 5) stop('wait', 'Too many wrong passwords. Wait 15 minutes and try again.');
@@ -157,24 +184,30 @@ function changePassword(ss, me, q) {
   return { ok: true, token: token(me), me: pub(me) };
 }
 function editUser(ss, me, q) {
-  if (me.role !== 'owner') stop('no', 'Only the owner can change the team.');
+  if (me.role !== 'owner' && me.role !== 'engineer') stop('no', 'Only the owner can change the team.');
   const all = users(ss), v = q.user || {}, name = String(v.name || '').trim().slice(0, 60), role = v.role;
-  if (['owner', 'engineer', 'off'].indexOf(role) < 0 || !name) stop('bad', 'Add a name and an access level.');
+  if (['owner', 'engineer', 'customer', 'off'].indexOf(role) < 0 || !name) stop('bad', 'Add a name and an access level.');
   let u = all.find((x) => x.id === v.id);
+  const real = loadAll(ss).sites, sites = role === 'customer' || role === 'engineer' ? Array.from(new Set((Array.isArray(v.sites) ? v.sites : []).map(id))).filter((x) => real.has(x)) : [];
+  if (role === 'customer' && !sites.length) stop('bad', 'Choose the site of this customer. If the site is new, sync first.');
+  if (me.role === 'engineer') { // an engineer can only make and change customers of the sites they look after
+    const mine = sitesOf(me), inside = (l) => l.every((x) => mine.indexOf(x) >= 0);
+    if (role !== 'customer' || !inside(sites) || u && (u.role !== 'customer' || !inside(sitesOf(u)))) stop('no', 'You can only add customers to your own sites.');
+  }
   if (u) {
     if (u.id === me.id && role !== 'owner') stop('bad', 'You cannot remove your own access.');
     if (u.role !== role || q.key) u.ver++;
-    u.name = name; u.role = role;
+    u.name = name; u.role = role; u.sites = sites;
   } else {
     const n = String(v.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,30}$/.test(n)) stop('bad', 'Use 3 to 30 letters or numbers for the username, with no spaces.');
     if (all.some((x) => x.username === n)) stop('bad', 'That username is already used.');
     if (!q.key) stop('bad', 'Add a starting password.');
-    u = { id: v.id, username: n, name: name, role: role, ver: 1 }; id(u.id);
+    u = { id: v.id, username: n, name: name, role: role, sites: sites, ver: 1 }; id(u.id);
   }
   if (q.key && u.id !== me.id) u.must = true;
   saveUser(ss, u, q.key);
-  return { ok: true, profiles: users(ss).map(pub) };
+  return { ok: true, profiles: people(ss, me) };
 }
 
 /* ---------- website enquiries ---------- */
@@ -227,6 +260,8 @@ function clean(db, t, x) {
     if (kind === text || kind === 'name') { v = String(v == null ? '' : v).trim().slice(0, 500); if (kind === 'name' && !v) stop('bad', 'A name is missing.'); }
     else if (kind === money || kind === pos) { v = Number(v); if (!isFinite(v) || v < 0 || (kind === pos && v === 0) || v > 1e12) stop('bad', 'An amount or quantity is not right.'); }
     else if (kind === date || kind === opt) { v = v || null; if (v ? !/^\d{4}-\d\d-\d\d$/.test(v) : kind === date) stop('bad', 'A date is missing.'); }
+    else if (kind === 'flag') v = !!v;
+    else if (kind === 'ids') v = (Array.isArray(v) ? v : []).slice(0, 12).map(id);
     else if (kind === 'long') v = String(v == null ? '' : v).slice(0, 4000);
     else if (kind === pct) { v = v == null || v === '' ? null : Number(v); if (v !== null && !(v >= 0 && v <= 100)) stop('bad', 'The GST rate is not right.'); }
     else if (kind === 'stages') { v = (Array.isArray(v) ? v : []).slice(0, 40).map((s) => ({ n: String(s && s.n || '').trim().slice(0, 80), v: Number(s && s.v) || 0, done: day(s && s.done), plan: day(s && s.plan) })); if (v.some((s) => !s.n || s.v < 0 || s.v > 1e12)) stop('bad', 'A stage is not right.'); }
@@ -237,13 +272,32 @@ function clean(db, t, x) {
   });
   return o;
 }
-function allowed(me, t, r) { return me.role === 'owner' || (!T[t].owner && !(t === 'files' && r && r.folder === PRIVATE) && !(t === 'sends' && r && (r.party === 'enquiry' || r.party === 'report'))); }
+/** The site an entry belongs to, or nothing for shared lists such as vendors. */
+function siteOf(t, r) { return t === 'sites' || t === 'site_money' || t === 'quotes' ? r.id : r.site || ''; }
+/** An engineer works only on the sites the owner gave them. A site without an engineer is seen by the owner alone. */
+function engineerSees(me, t, r) { const s = siteOf(t, r); return s ? sitesOf(me).indexOf(s) >= 0 : !('site' in T[t].f) || !r.created_by || r.created_by === me.id; }
+/** A customer reads only their own sites: its estimate, payments, and the daily reports marked for them with the photos in those reports. */
+const FOR_CUSTOMER = ['sites', 'quotes', 'materials', 'deliveries', 'funds', 'files', 'daily'];
+/** Only these fields leave Google for a customer: no rate, vendor, bill or office note. */
+const CUSTOMER_FIELDS = { sites: ['name', 'address', 'customer', 'start', 'finish'], quotes: ['base', 'split', 'stages', 'extras', 'extra', 'cont', 'cont_in', 'disc', 'disc_in', 'gst'], materials: ['name', 'unit'], deliveries: ['site', 'material', 'qty', 'due', 'delivered_on'], funds: ['site', 'amount', 'date', 'stage', 'mode'], files: ['site', 'folder', 'name', 'type', 'size', 'date'], daily: ['site', 'date', 'work', 'workers', 'crew', 'next', 'share', 'photos'] };
+function forCustomer(t, o) { const x = { id: o.id, _rev: o._rev }; CUSTOMER_FIELDS[t].forEach((k) => { x[k] = o[k]; }); return x; }
+function customerSees(me, t, r) {
+  if (!sitesOf(me).length || FOR_CUSTOMER.indexOf(t) < 0) return false;
+  if (!r) return true;
+  if (t === 'materials') return !!(me.mats && me.mats.has(r.id));
+  if (sitesOf(me).indexOf(siteOf(t, r)) < 0) return false;
+  return t === 'daily' ? !!r.share : t === 'files' ? r.folder === 'Site plans' || !!(me.pics && me.pics.has(r.id)) : true;
+}
+function withPics(me, db) { if (me.role === 'customer') { me.pics = new Set(); me.mats = new Set(); db.deliveries.forEach((d) => { if (sitesOf(me).indexOf(d.site) >= 0) me.mats.add(d.material); }); db.daily.forEach((d) => { if (d.share && sitesOf(me).indexOf(d.site) >= 0) (d.photos || []).forEach((p) => me.pics.add(p)); }); } return me; }
+function allowed(me, t, r) { if (me.role === 'customer') return customerSees(me, t, r); return me.role === 'owner' || (me.role === 'engineer' && (!r || engineerSees(me, t, r)) && !T[t].owner && !(t === 'files' && r && r.folder === PRIVATE) && !(t === 'sends' && r && (r.party === 'enquiry' || r.party === 'report'))); }
 function checkRights(me, t, old, row, del) {
   if (me.role === 'owner') return;
+  if (me.role !== 'engineer') stop('no', 'Your account can only view.');
   const mine = old && old.created_by === me.id, ok =
     t === 'purchases' ? (!old || (mine && old.status !== 'approved')) && (del || row.status === 'waiting') :
     t === 'sites' || t === 'quotes' ? !del :
     t === 'materials' || t === 'vendors' || t === 'sends' ? !old && !del && allowed(me, t, row) :
+    t === 'daily' ? !old || mine :
     t === 'deliveries' ? !del || !old.delivered_on :
     t === 'files' ? del && mine && old.folder !== PRIVATE : false;
   if (!ok) stop('no', 'Your account is not allowed to make this change.');
@@ -265,7 +319,8 @@ function redraw(ss, db, t) { // names changed: refresh the readable columns
   s.getRange(2, 1, a.length, w).setValues(a.map((o) => line(db, t, o).slice(0, w)));
 }
 function sync(ss, me, q) {
-  const db = loadAll(ss, true), map = {}, results = [], renamed = {}, ops = (q.ops || []).slice(0, 500);
+  const db = loadAll(ss, true), map = {}, results = [], renamed = {}, ops = me.role === 'customer' ? [] : (q.ops || []).slice(0, 500);
+  withPics(me, db);
   ops.forEach((op) => {
     let r = { op: op.op };
     try {
@@ -292,34 +347,57 @@ function sync(ss, me, q) {
         if (old && old._rev !== op.base) { r.conflict = strip(old); results.push(r); return; }
         if (!old && op.base) stop('bad', 'Someone else deleted this entry.');
         if ((op.t === 'site_money' || op.t === 'quotes') && !db.sites.has(op.id)) stop('bad', 'The site was deleted.');
+        if (!(op.t === 'sites' && !old) && !allowed(me, op.t, row)) stop('no', 'You do not look after this site. Ask the owner.');
         checkRights(me, op.t, old, row, false);
         if (!old && (op.t === 'materials' || op.t === 'vendors')) { // two phones added the same name offline
           const twin = Array.from(db[op.t].values()).find((y) => y.name.toLowerCase() === row.name.toLowerCase());
           if (twin) { map[op.id] = twin.id; r.ok = true; r.remap = twin.id; results.push(r); return; }
         }
-        if (op.t === 'purchases' || op.t === 'sends') { row.created_by = old ? old.created_by : me.id; row.by = old ? old.by : me.name; }
+        if (op.t === 'purchases' || op.t === 'sends' || op.t === 'daily') { row.created_by = old ? old.created_by : me.id; row.by = old ? old.by : me.name; }
         if (op.t === 'files') ['created_by', 'by', 'drive', 'url', 'folder', 'site', 'size', 'type'].forEach((k) => { row[k] = old[k]; });
         row._rev = nextRev(); row._op = op.op; row._row = old && old._row;
         write(ss, db, op.t, row);
         if (op.t === 'quotes' && db.site_money.has(op.id)) write(ss, db, 'site_money', db.site_money.get(op.id));
         if (old && old.name !== row.name && ['sites', 'materials', 'vendors'].indexOf(op.t) >= 0) renamed[op.t] = true;
+        if (op.t === 'sites' && !old && me.role === 'engineer') { me.sites = sitesOf(me).concat(row.id); saveUser(ss, me); } // the engineer who adds a site looks after it
         if (op.t === 'sites') { if (!old) FOLDERS.forEach((f) => folder(ss, row, f)); else if (old.name !== row.name) folder(ss, row).setName(row.name); }
         r.ok = true; r.rev = row._rev;
       }
-    } catch (e) { r = { op: op.op, error: e.message || String(e), theirs: T[op.t] && db[op.t].has(op.id) && allowed(me, op.t) ? strip(db[op.t].get(op.id)) : null }; }
+    } catch (e) { r = { op: op.op, error: e.message || String(e), theirs: T[op.t] && db[op.t].has(op.id) && allowed(me, op.t, db[op.t].get(op.id)) ? strip(db[op.t].get(op.id)) : null }; }
     results.push(r);
   });
   if (Object.keys(renamed).length) ORDER.forEach((t) => { if (t === 'site_money' || t === 'quotes' ? renamed.sites : Object.keys(T[t].f).some((k) => renamed[String(T[t].f[k]).replace('?', '')])) redraw(ss, db, t); });
   const since = Number(q.since) || 0, rows = {}, see = (t, x) => allowed(me, t, x);
-  ORDER.forEach((t) => { if (see(t)) rows[t] = Array.from(db[t].values()).filter((x) => x._rev > since && see(t, x)).map(strip); });
+  ORDER.forEach((t) => { if (see(t)) rows[t] = Array.from(db[t].values()).filter((x) => x._rev > since && see(t, x)).map((x) => me.role === 'customer' ? forCustomer(t, x) : strip(x)); });
   const gone = since ? rowsOf(ss.getSheetByName('_Deleted')).filter((r) => Number(r[2]) > since && see(r[0])).map((r) => ({ t: r[0], id: r[1] })) : [];
-  return { ok: true, results: results, rows: rows, gone: gone, rev: Number(PropertiesService.getScriptProperties().getProperty('rev')), me: pub(me), profiles: users(ss).map((u) => me.role === 'owner' ? pub(u) : { id: u.id, name: u.name }) };
+  return { ok: true, results: results, rows: rows, gone: gone, rev: Number(PropertiesService.getScriptProperties().getProperty('rev')), me: pub(me), profiles: people(ss, me) };
 }
 function strip(o) { const x = {}; Object.keys(o).forEach((k) => { if (k !== '_row' && k !== '_op' && k !== 'drive') x[k] = o[k]; }); return x; }
 function remove(ss, db, t, o) {
   tab(ss, t).deleteRow(o._row); db[t].delete(o.id);
   db[t].forEach((x) => { if (x._row > o._row) x._row--; });
   const s = ss.getSheetByName('_Deleted'); s.getRange(s.getLastRow() + 1, 1, 1, 3).setValues([[t, o.id, nextRev()]]);
+}
+
+/* ---------- alerts ---------- */
+/** The LPK Android app asks for these about once an hour, also when it is closed. Each one has its own id, so it is shown once (due ones: once a day). */
+function alerts(ss, me) {
+  const db = loadAll(ss), L = [], today = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'), n = (t, i) => { const x = db[t].get(i); return x ? x.name : ''; }, all = (t) => Array.from(db[t].values());
+  const inr = (x) => 'Rs ' + String(Math.round(x)).replace(/(\d)(?=(\d\d)+\d$)/g, '$1,'), add = (k, title, body) => L.push({ id: k, title: title, text: body });
+  if (me.role === 'owner') {
+    all('purchases').filter((p) => p.status === 'waiting').forEach((p) => add('w' + p.id, 'Bill waiting for approval', n('materials', p.material) + ', ' + inr(billOf(p)) + ', ' + n('sites', p.site)));
+    all('enquiries').filter((e) => e.status === 'new').forEach((e) => add('e' + e.id, 'New enquiry', [e.name, e.type, e.location].filter(Boolean).join(', ')));
+    all('reminders').filter((r) => !r.done_on && r.due <= today).forEach((r) => {
+      let owed = r.amount;
+      if (r.kind === 'vendor' && r.vendor) { owed = all('purchases').filter((p) => p.vendor === r.vendor && p.site === r.site && p.status === 'approved').reduce((a, p) => a + billOf(p), 0) - all('payments').filter((p) => p.vendor === r.vendor && p.site === r.site).reduce((a, p) => a + p.amount, 0); if (r.purchase && owed <= 0) return; }
+      const a = r.amount && owed > 0 ? Math.min(r.amount, owed) : r.amount, s = db.sites.get(r.site) || {};
+      add('r' + r.id + today, r.kind === 'vendor' ? 'Payment due' : r.kind === 'customer' ? 'Ask customer for payment' : 'Reminder', [r.kind === 'vendor' ? n('vendors', r.vendor) : r.kind === 'customer' ? s.customer : '', a ? inr(a) : '', s.name, r.note].filter(Boolean).join(', '));
+    });
+  }
+  if (me.role === 'owner' || me.role === 'engineer') all('deliveries').filter((d) => allowed(me, 'deliveries', d) && !d.delivered_on && d.due <= today).forEach((d) => add('d' + d.id + today, d.due < today ? 'Delivery is late' : 'Delivery today', [n('materials', d.material), n('vendors', d.vendor), n('sites', d.site)].filter(Boolean).join(', ')));
+  if (me.role === 'engineer') all('purchases').filter((p) => p.status === 'returned' && p.created_by === me.id && allowed(me, 'purchases', p)).forEach((p) => add('b' + p.id + p._rev, 'Bill sent back', n('materials', p.material) + (p.owner_note ? ': ' + p.owner_note : '')));
+  if (me.role === 'customer') all('daily').filter((d) => d.share && sitesOf(me).indexOf(d.site) >= 0).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5).forEach((d) => add('n' + d.id, 'New report from your site', d.work.slice(0, 120)));
+  return { ok: true, items: L.slice(0, 60) };
 }
 
 /* ---------- Drive ---------- */
@@ -339,6 +417,7 @@ function vendorFolder(ss, v) {
   return f;
 }
 function upload(ss, me, q) {
+  if (me.role === 'customer') stop('no', 'Your account can only view.');
   const db = loadAll(ss, true), old = db.files.get(id(q.row.id));
   if (old) return { ok: true, row: strip(old) }; // already here: the first answer was lost
   const row = clean(db, 'files', q.row);
@@ -353,11 +432,12 @@ function upload(ss, me, q) {
   row.size = bytes.length; row.drive = f.getId(); row.url = f.getUrl(); row.created_by = me.id; row.by = me.name; row._rev = nextRev(); row._op = q.op;
   write(ss, db, 'files', row);
   db.purchases.forEach((p) => { if (p.photo === row.id) write(ss, db, 'purchases', p); }); // adds the photo link to its purchase
+  db.daily.forEach((p) => { if ((p.photos || []).indexOf(row.id) >= 0) write(ss, db, 'daily', p); });
   db.sends.forEach((p) => { if (p.file === row.id) write(ss, db, 'sends', p); });
   return { ok: true, row: strip(row) };
 }
 function readFile(ss, me, q) {
-  const f = loadAll(ss).files.get(id(q.id));
+  const db = loadAll(ss), f = db.files.get(id(q.id)); withPics(me, db);
   if (!f || !allowed(me, 'files', f)) stop('bad', 'This file is no longer here.');
   return { ok: true, type: f.type, data: Utilities.base64Encode(DriveApp.getFileById(f.drive).getBlob().getBytes()) };
 }
